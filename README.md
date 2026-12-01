@@ -176,8 +176,12 @@ which surface to re-probe on. Fretboard Modeller and SwarfPath write it in words
 the same way in a comment near the top; one that doesn't shows **Z zero: not stated**, so check where it was made.
 
 **File groups.** SwarfPath sends one file per tool (and side A / side B) as a group. When you start a grouped file, the
-start dialog offers to run the rest of the group in order. After each file the spindle is turned off and the job
-waits in **Bit change**: fit the next bit, re-probe Z, then press **Start next** (or **End group** to stop there). All
+start dialog offers to run the rest of the group in order. After each file the spindle is turned off, Z rises to its
+home position (just under the top of travel; when not homed, only to safe Z above work zero, and never down) and the
+job waits in **Bit change**. A **Change the bit** dialog opens: once Z has stopped, fit the next bit and press **Bit
+changed: probe Z**. That opens Probe Z with jog buttons for bringing the bit down to the plate; after a good probe,
+**OK** closes it, and **Start next** in the Job panel runs the next file (or **End group** stops there). **Later**
+closes the dialog and leaves the same steps in the Job panel. All
 the files are copied to the machine Mac before the first one starts, so a Wi-Fi dropout can't strand the group.
 
 ## How a job starts

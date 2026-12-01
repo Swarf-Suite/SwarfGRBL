@@ -132,6 +132,26 @@ func program() -> String {
         await r.done()
     }
 
+    @Test func aBitChangeTurnsTheSpindleOffAndRaisesZToTheTop() async throws {
+        let r = try await Rig.make(Rig.sim(speed: 50), config: .defaults)
+        try await r.command(.home)
+        try await until { await r.idle() }
+        try await r.command(.jog(x: -100, y: -100, z: -40, feed: 6000))
+        try await until { let m = await r.machine; return m.mpos[2] == -40 && m.status == .idle }
+        try await r.command(.zero(axes: [.X, .Y, .Z]))
+        try await until { await r.machine.wco[2] == -40 }
+        let group = JobGroup(name: "Body", files: [GroupFile(id: "f1", name: "a.nc"), GroupFile(id: "f2", name: "b.nc")], index: 0)
+        try await r.s.startJob(program(), .init(fileId: "f1", fileName: "a.nc", group: group))
+        try await until(15000, "toolchange") { await r.job.status == .toolchange }
+        try await until(15000, "lifted") { let m = await r.machine; return m.status == .idle && close(m.mpos[2], -1, 3) }
+        let sent = r.sim.received
+        let m5 = try #require(sent.lastIndex(of: "M5"))
+        #expect(sent.last == "G53G0Z-1")
+        #expect(m5 < sent.count - 1)
+        #expect(await r.job.status == .toolchange)
+        await r.done()
+    }
+
     @Test func remembersWhereAStoppedJobGotToAndResumesFromThere() async throws {
         let r = try await Rig.make(Rig.sim(speed: 5), config: .defaults)
         let text = program()

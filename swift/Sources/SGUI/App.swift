@@ -167,6 +167,8 @@ struct MainWindow: View {
                 case .resume: ResumeDialog()
                 case .surfacing: SurfacingDialog()
                 case .settings: SettingsView()
+                case .bitChange: BitChangeDialog()
+                case .toolProbe: ProbeDialog(toolChange: true)
                 }
             }
             .environment(model)
@@ -400,7 +402,7 @@ struct Starting: View {
 
 /// Development only (SG_HOME set): open a dialog or sheet from a script, for screenshots:
 ///   swift -e 'import Foundation; DistributedNotificationCenter.default().post(name: .init("swarfgrbl.dev.show"), object: "probe")'
-/// Objects: start:<file name>, select:<file name>, probe, resume, surfacing, settings, manager, conflicts, add, none,
+/// Objects: start:<file name>, select:<file name>, probe, resume, surfacing, settings, bitChange, toolProbe, manager, conflicts, add, none,
 /// and check-updates / update (Check for Updates…, Update now).
 @MainActor
 enum DevShow {
@@ -425,6 +427,8 @@ enum DevShow {
         case "resume": model.dialog = .resume
         case "surfacing": model.dialog = .surfacing
         case "settings": model.dialog = .settings
+        case "bitChange": model.dialog = .bitChange
+        case "toolProbe": model.dialog = .toolProbe
         case "manager": model.managerOpen = true
         case "conflicts": model.conflictsOpen = true
         case "add": model.uploadOpen = true

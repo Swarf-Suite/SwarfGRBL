@@ -68,10 +68,21 @@ import Testing
         try render("position", DroPanel(s: s).frame(width: 330), m)
     }
 
+    /// A group waiting for its second file's bit.
+    @Test func bitChange() async throws {
+        let m = model()
+        var s = try #require(m.state)
+        s.job.status = .toolchange
+        s.job.group = JobGroup(name: "Body", files: [GroupFile(id: "a", name: "body-pocket.nc"), GroupFile(id: "b", name: "body-profile.nc")], index: 0)
+        m.state = s
+        try render("bitchange", BitChangeDialog(), m)
+    }
+
     @Test func dialogs() async throws {
         let m = model()
         try render("start", StartDialog(req: StartRequest(fileId: "a", next: false)), m)
         try render("probe", ProbeDialog(), m)
+        try render("probe-toolchange", ProbeDialog(toolChange: true), m)
         try render("surfacing", SurfacingDialog(), m)
         try render("settings", SettingsView(), m)
         try render("startup", StartupCheck(s: m.state!).frame(width: 900), m)

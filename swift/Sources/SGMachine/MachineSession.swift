@@ -712,6 +712,35 @@ public actor MachineSession {
         let next = g.files[g.index + 1]
         log(.info, "File \(g.index + 1) of \(g.files.count) complete: \(job.fileName ?? ""). Next: \(next.name). Change the bit, re-probe Z, then Start next.")
         emit(.toast(Toast(.info, "File \(g.index + 1) of \(g.files.count) done. Change the bit for \(next.name)")))
+        Task { await liftForToolChange() }
+    }
+
+    /// Where Pause and a bit change raise Z to (machine Z). Homed: just under the top of travel (the
+    /// home position). Not homed, the top isn't known: only to safe Z above work zero.
+    private func liftTarget() -> Double {
+        machine.homed == true
+            ? (config?.envelope.max[2] ?? 0) - 1
+            : machine.wco[2] + (config?.safeZ ?? 5)
+    }
+
+    /// Raise Z out of the way for the bit change once the file's last moves have finished (they can
+    /// still be in GRBL's planner when its last line is acknowledged). Only ever up, and only while
+    /// the group is still waiting and nothing else has moved the machine.
+    private func liftForToolChange() async {
+        let until = nowMs() + 60_000
+        while nowMs() < until, job.status == .toolchange, machine.connection == .connected, machine.status != .idle {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard job.status == .toolchange, machine.connection == .connected else { return }
+        guard machine.status == .idle else {
+            emit(.toast(Toast(.warn, "Z wasn't raised for the bit change: GRBL is \(machine.status.rawValue). Jog Z up")))
+            return
+        }
+        let target = liftTarget()
+        guard target > machine.mpos[2] + 0.001 else { return }
+        log(.info, "Raising Z for the bit change")
+        let r = await user("G53G0Z\(fmt(target))", by: nil)
+        if !r.ok { emit(.toast(Toast(.error, "Raising Z for the bit change failed: \(r.error ?? "error"). Jog Z up"))) }
     }
 
     private func scheduleJobEmit() {
@@ -842,10 +871,7 @@ public actor MachineSession {
             guard machine.status == .idle else {
                 throw MachineError("Paused, but GRBL is \(machine.status.rawValue), so Z wasn't raised. Unlock or home, then jog Z up")
             }
-            // Homed: just under the top of travel. Not homed, the top isn't known: only to safe Z above work zero.
-            let target = machine.homed == true
-                ? (config?.envelope.max[2] ?? 0) - 1
-                : machine.wco[2] + (config?.safeZ ?? 5)
+            let target = liftTarget()
             if target > machine.mpos[2] + 0.001 {
                 let r = await user("G53G0Z\(fmt(target))", by: by)
                 if !r.ok { throw MachineError("Paused, but raising Z failed: \(r.error ?? "error")") }

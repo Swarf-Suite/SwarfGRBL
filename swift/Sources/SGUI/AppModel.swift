@@ -12,6 +12,10 @@ import UserNotifications
 
 public enum Dialog: String, Identifiable, Sendable {
     case probe, resume, surfacing, settings
+    /// A group file finished: change the bit, then `toolProbe`.
+    case bitChange
+    /// Probe Z after a bit change, with jog buttons; OK once it has probed.
+    case toolProbe
     public var id: String { rawValue }
 }
 
@@ -261,10 +265,14 @@ public final class AppModel {
         if s.job.status != lastJob {
             switch s.job.status {
             case .done: notify("Job finished", "\(s.job.fileName ?? "The job") is done.")
-            case .toolchange: notify("Bit change", "\(s.job.fileName ?? "A file") is done. Fit the next bit and re-probe Z.")
+            case .toolchange:
+                notify("Bit change", "\(s.job.fileName ?? "A file") is done. Fit the next bit and re-probe Z.")
+                if dialog == nil, confirmStart == nil { dialog = .bitChange }
             case .error: notify("Job stopped", s.job.error ?? "The job stopped with an error.")
             default: break
             }
+            // The group ended (End group, here or on the other Mac): nothing left to change the bit for.
+            if lastJob == .toolchange, dialog == .bitChange { dialog = nil }
         }
         if let a = s.machine.alarm, a.code != lastAlarm { notify("Alarm \(a.code)", a.message) }
     }
