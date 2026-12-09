@@ -133,7 +133,12 @@ KerfLine was already taken, so the apps are now a family under the
 - ✅ Warn when hub and agent versions differ (2.0's update banner).
 - 💡 Optional PIN for starting jobs, in case other people use the home network.
 - 💡 Webcam view of the machine in the UI.
-- 💡 Height-map probing and auto-levelling for engraving on uneven stock.
+- 💡 Height-map probing and auto-levelling for engraving on uneven stock (discussed Dec 2026, not started). Probe a
+  grid with `G38.2`, interpolate bilinearly, add the height to Z while streaming (split long moves into 2–3 mm
+  pieces, turn arcs into lines) so SwarfPath's files stay untouched. Needs a 3D touch probe or a conductive surface;
+  refuse to run on a failed probe, a correction over ~2 mm, or outside the map, and drop the map when stock or Z
+  zero changes. A quick flatness check (a few points, report the spread) would come first. Rough effort 4–5 days.
+  SwarfPath's ROADMAP has the same notes.
 
 ### Engineering
 - ⬜ A UI test that drives both apps (today the two-Mac flows are covered by in-process link tests and the rehearsal).
