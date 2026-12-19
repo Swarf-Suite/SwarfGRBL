@@ -49,10 +49,12 @@ final class Macs: @unchecked Sendable {
     var hub: Instance!
     var agent: Instance!
 
-    func startHub(machine: MachineOption = .none, inbox: URL? = nil, code: CodeVersion? = nil) async throws {
+    static let pairing = "TEST-CODE-2345"
+
+    func startHub(machine: MachineOption = .none, inbox: URL? = nil, code: CodeVersion? = nil, linkCode: String = Macs.pairing) async throws {
         let lib = try await hubBox.open()
         hub = Instance(
-            InstanceOptions(name: "Design", role: .hub, host: "127.0.0.1", port: 0, advertise: false, machine: machine, inbox: inbox, pollMs: 50, code: code),
+            InstanceOptions(name: "Design", role: .hub, host: "127.0.0.1", port: 0, advertise: false, machine: machine, inbox: inbox, pollMs: 50, code: code, linkCode: linkCode),
             library: lib)
         try await hub.start()
     }
@@ -61,11 +63,11 @@ final class Macs: @unchecked Sendable {
         get async { "http://127.0.0.1:\(await hub.port!)" }
     }
 
-    func startAgent(machine: MachineOption = fastSim, code: CodeVersion? = nil) async throws {
+    func startAgent(machine: MachineOption = fastSim, code: CodeVersion? = nil, linkCode: String = Macs.pairing) async throws {
         let lib = try await agentBox.open()
         let url = URL(string: "ws://127.0.0.1:\(await hub.port!)/link")!
         agent = Instance(
-            InstanceOptions(name: "Garage", role: .agent, hubURL: url, machine: machine, pollMs: 50, redialSeconds: 0.2, code: code), library: lib)
+            InstanceOptions(name: "Garage", role: .agent, hubURL: url, machine: machine, pollMs: 50, redialSeconds: 0.2, code: code, linkCode: linkCode), library: lib)
         try await agent.start()
     }
 

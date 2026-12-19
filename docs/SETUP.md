@@ -26,6 +26,9 @@ Click **Allow** when macOS asks:
 - to find devices on the local network, or the garage Mac can't link;
 - to access the Documents folder, where the library lives.
 
+Open Settings (⌘,) and click **Copy** beside **Pairing code**. You'll type it into the garage Mac once; it lets
+the two Macs link and keeps anything else on the network off the link.
+
 SwarfPath and Fretboard send to `http://<design-mac>.local:8080/api/jobs`, and files dropped into `~/SwarfGRBL Inbox` are added
 to the library.
 
@@ -35,7 +38,7 @@ On first launch choose **Agent**, and for the machine:
 - **Simulator** to test without the machine;
 - **USB** when it's plugged in.
 
-Leave the hub address empty: the agent finds the hub with Bonjour. If it doesn't (some routers block multicast),
+Enter the hub's **Pairing code** (step 2). Leave the hub address empty: the agent finds the hub with Bonjour. If it doesn't (some routers block multicast),
 enter the hub Mac's name, such as `design-mac.local`, in Settings (⌘,).
 
 Click **Allow** for local network and Documents access, as on the hub. With the machine, an Apple-silicon Mac also asks
@@ -60,6 +63,7 @@ ports, run `swift run swarfgrbl-cli ports` in the `swift` folder. The likely GRB
 
 | Problem | Fix |
 |---|---|
+| "Enter the hub's pairing code" or "different pairing code" | Copy the code from the design Mac's Settings into the garage Mac's Settings, then **Apply and restart**. |
 | Garage says "Hub offline" | Check the app is running on the design Mac. Enter its address in Settings. Check Local Network is allowed for SwarfGRBL in System Settings ▸ Privacy & Security ▸ Local Network, on both Macs. |
 | Stuck on "Starting…" | macOS is waiting for you to allow access to the Documents folder. The question may be behind other windows. |
 | "No USB GRBL controller found" | Run `swift run swarfgrbl-cli ports`. Check the cable (some are charge-only) and that the machine's controller is powered. |

@@ -141,7 +141,7 @@ import Testing
         defer { browser.stop() }
         let advert = try #require(BonjourAdvert(name: name, port: 18_123))
         defer { advert.stop() }
-        #expect(await until(10000) { await found.names.contains("18123 v2") })
+        #expect(await until(10000) { await found.names.contains("18123 v\(linkProtocolVersion)") })
     }
 }
 

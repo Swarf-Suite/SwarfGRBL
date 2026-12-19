@@ -32,13 +32,35 @@ public struct AppSetup: Codable, Equatable, Sendable {
     public var hubAddress: String
     /// Run alongside 1.0: its own port, folder, data and Bonjour service, so 1.0 is untouched.
     public var trial: Bool
+    /// The pairing code the two Macs share: made by the hub, typed into the agent once.
+    public var linkCode: String
 
-    public init(role: Role, name: String, machine: MachineKind, hubAddress: String = "", trial: Bool = true) {
+    public init(role: Role, name: String, machine: MachineKind, hubAddress: String = "", trial: Bool = true, linkCode: String = "") {
         self.role = role
         self.name = name
         self.machine = machine
         self.hubAddress = hubAddress
         self.trial = trial
+        self.linkCode = linkCode
+    }
+
+    /// Setups saved before pairing have no linkCode.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        role = try c.decode(Role.self, forKey: .role)
+        name = try c.decode(String.self, forKey: .name)
+        machine = try c.decode(MachineKind.self, forKey: .machine)
+        hubAddress = try c.decodeIfPresent(String.self, forKey: .hubAddress) ?? ""
+        trial = try c.decodeIfPresent(Bool.self, forKey: .trial) ?? true
+        linkCode = try c.decodeIfPresent(String.self, forKey: .linkCode) ?? ""
+    }
+
+    /// The hub makes its pairing code the first time it needs one.
+    public func withLinkCode() -> AppSetup {
+        guard role == .hub, LinkAuth.normalize(linkCode).isEmpty else { return self }
+        var s = self
+        s.linkCode = LinkAuth.newCode()
+        return s
     }
 
     /// A first guess for the role picker.
@@ -184,7 +206,7 @@ public struct AppSetup: Codable, Equatable, Sendable {
     public var instanceOptions: InstanceOptions {
         InstanceOptions(
             name: name, role: role, port: port, serviceType: serviceType, hubURL: role == .agent ? hubURL : nil, machine: machineOption,
-            inbox: role == .hub ? inbox : nil)
+            inbox: role == .hub ? inbox : nil, linkCode: linkCode)
     }
 
     public var libraryOptions: LibraryOptions {

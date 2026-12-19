@@ -130,6 +130,7 @@ public final class AppModel {
     /// Start as `setup` says (first launch: after the role picker), or with the simulator in place
     /// of its machine.
     public func launch(_ setup: AppSetup, simulate: Bool = false) async {
+        let setup = setup.withLinkCode()
         await shutdown()
         setup.save()
         self.setup = setup

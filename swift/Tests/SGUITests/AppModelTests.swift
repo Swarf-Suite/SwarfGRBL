@@ -101,6 +101,19 @@ private func item(_ id: String, folder: String = "", group: String? = nil, index
         #expect(AppSetup.load(d) == s)
     }
 
+    @Test func pairingCodes() throws {
+        // Saved before pairing: no linkCode.
+        let old = Data(#"{"role":"agent","name":"Garage","machine":"usb","hubAddress":"","trial":true}"#.utf8)
+        let agent = try JSONDecoder().decode(AppSetup.self, from: old)
+        #expect(agent.linkCode == "")
+        // Only the hub makes one, once.
+        #expect(agent.withLinkCode().linkCode == "")
+        let hub = AppSetup(role: .hub, name: "Design", machine: .none).withLinkCode()
+        #expect(hub.linkCode.count == 14)
+        #expect(hub.withLinkCode().linkCode == hub.linkCode)
+        #expect(hub.instanceOptions.linkCode == hub.linkCode)
+    }
+
     @Test func nextGroupFile() {
         var s = AppState(
             link: LinkState(hubConnected: true, agentConnected: false, via: .hub), machine: MachineState(), job: JobState(), library: [],

@@ -48,13 +48,16 @@ public struct InstanceOptions: Sendable {
     public var relayTimeout: Double
     /// The code this app runs, sent to the other Mac.
     public var code: CodeVersion?
+    /// The pairing code both Macs share (LinkAuth); with none, this Mac won't link.
+    public var linkCode: String
 
     public init(
         name: String, role: Role, host: String = "0.0.0.0", port: Int = defaultHubPort, advertise: Bool = true, serviceType: String = hubServiceType, hubURL: URL? = nil,
         machine: MachineOption = .serial(path: nil), inbox: URL? = nil, pollMs: Int = 150, redialSeconds: Double = 2,
-        reconnectSeconds: Double = 3, relayTimeout: Double = 30, code: CodeVersion? = nil
+        reconnectSeconds: Double = 3, relayTimeout: Double = 30, code: CodeVersion? = nil, linkCode: String = ""
     ) {
         self.code = code
+        self.linkCode = linkCode
         self.name = name
         self.role = role
         self.host = host
@@ -84,7 +87,13 @@ public actor Instance {
     /// Hub: the port it's listening on, once started.
     public private(set) var port: Int?
 
+    /// The paired link. Only set once both sides have proved the pairing code, so nothing is sent to,
+    /// or taken from, a connection that hasn't.
     private var link: LinkConnection?
+    /// Links still pairing, by connection.
+    private var handshakes: [UUID: Handshake] = [:]
+    /// When a pairing refusal was last shown (the agent redials every couple of seconds).
+    private var lastRefusal: Date?
     private var peer: Hello?
     private var peerView: MachineView?
     private var sync: LibrarySync?
@@ -510,18 +519,31 @@ public actor Instance {
 
     // MARK: The link
 
-    /// A link came up (the hub accepted one, or the agent's dial connected).
+    /// A link came up (the hub accepted one, or the agent's dial connected). It isn't the link until it
+    /// pairs: until then a paired link stays up, and nothing but hello and auth is sent or handled.
     func attached(_ conn: LinkConnection) async {
-        if let old = link {
-            old.close()
-            detached(old)
+        // Someone opening links and never pairing: drop the oldest rather than pile them up.
+        if handshakes.count >= maxHandshakes, let oldest = handshakes.values.min(by: { $0.started < $1.started }) {
+            handshakes[oldest.conn.id] = nil
+            oldest.conn.close()
         }
-        link = conn
-        conn.send(.hello(Hello(name: options.name, role: options.role, version: linkProtocolVersion, replica: library.replica, code: options.code)))
-        conn.send(.snapshot(MachineView(machine: await session.machine, job: await session.job, console: await session.console)))
+        let nonce = LinkAuth.nonce()
+        handshakes[conn.id] = Handshake(conn: conn, nonce: nonce, started: Date())
+        conn.send(.hello(Hello(name: options.name, role: options.role, version: linkProtocolVersion, replica: library.replica, code: options.code, nonce: nonce)))
+        Task { [weak self, s = handshakeSeconds] in
+            try? await Task.sleep(for: .seconds(s))
+            await self?.expire(conn)
+        }
+    }
+
+    /// A link that hasn't paired in time is closed.
+    private func expire(_ conn: LinkConnection) {
+        guard let h = handshakes.removeValue(forKey: conn.id) else { return }
+        h.conn.close()
     }
 
     func detached(_ conn: LinkConnection) {
+        handshakes[conn.id] = nil
         guard link?.id == conn.id else { return }
         let name = peer?.name ?? "the other Mac"
         link = nil
@@ -535,23 +557,70 @@ public actor Instance {
         emit(.changed)
     }
 
-    func received(_ m: LinkMessage, on conn: LinkConnection) async {
-        guard link?.id == conn.id else { return }
+    /// Pairing: check the other side's hello, answer its nonce, then check its answer to ours.
+    private func handshake(_ m: LinkMessage, on conn: LinkConnection) async {
+        guard var h = handshakes[conn.id] else { return }
+        let drop = {
+            self.handshakes[conn.id] = nil
+            conn.close()
+        }
         switch m {
-        case .hello(let h):
-            if h.version != linkProtocolVersion {
-                emit(.toast(Toast(.error, "\(h.name) runs a different version of SwarfGRBL. Update both Macs")))
-                conn.close()
-                return
+        case .hello(let hello):
+            guard h.hello == nil else { return }
+            if hello.version != linkProtocolVersion {
+                emit(.toast(Toast(.error, "\(hello.name) runs a different version of SwarfGRBL. Update both Macs")))
+                return drop()
             }
-            if h.replica == library.replica || h.role == options.role {
-                conn.close()
-                return
+            guard hello.replica != library.replica, hello.role != options.role, let nonce = hello.nonce, !nonce.isEmpty else { return drop() }
+            guard !LinkAuth.normalize(options.linkCode).isEmpty else {
+                refuse("Enter the hub’s pairing code in Settings to link to \(hello.name)")
+                return drop()
             }
-            peer = h
-            let s = LibrarySync(library: library, peerName: h.name) { [weak conn] m in conn?.send(.sync(m)) }
-            sync = s
-            await s.start()
+            h.hello = hello
+            handshakes[conn.id] = h
+            conn.send(.auth(proof: LinkAuth.proof(code: options.linkCode, nonce: nonce, role: options.role)))
+        case .auth(let proof):
+            guard let hello = h.hello else { return drop() }
+            guard LinkAuth.verify(proof, code: options.linkCode, nonce: h.nonce, role: hello.role) else {
+                refuse("\(hello.name) has a different pairing code. Copy the hub’s code into the agent’s Settings")
+                return drop()
+            }
+            handshakes[conn.id] = nil
+            await paired(conn, with: hello)
+        default:
+            // Nothing else counts until the link has paired.
+            return
+        }
+    }
+
+    /// Both sides proved the pairing code: this is now the link.
+    private func paired(_ conn: LinkConnection, with hello: Hello) async {
+        if let old = link {
+            old.close()
+            detached(old)
+        }
+        link = conn
+        peer = hello
+        conn.send(.snapshot(MachineView(machine: await session.machine, job: await session.job, console: await session.console)))
+        let s = LibrarySync(library: library, peerName: hello.name) { [weak conn] m in conn?.send(.sync(m)) }
+        sync = s
+        await s.start()
+        emit(.changed)
+    }
+
+    /// A pairing refusal, shown at most once a minute.
+    private func refuse(_ text: String) {
+        if let last = lastRefusal, Date().timeIntervalSince(last) < 60 { return }
+        lastRefusal = Date()
+        emit(.toast(Toast(.error, text)))
+    }
+
+    func received(_ m: LinkMessage, on conn: LinkConnection) async {
+        guard link?.id == conn.id else { return await handshake(m, on: conn) }
+        switch m {
+        case .hello, .auth:
+            // Already paired.
+            return
         case .snapshot(let v):
             peerView = v
         case .machine(let machine):
@@ -612,7 +681,7 @@ public actor Instance {
                     await conn.run(inbound: inbound, outbound: outbound) { m in await self.received(m, on: conn) }
                     await self.detached(conn)
                 }
-                await detached(conn)
+                detached(conn)
             }
             try? await Task.sleep(for: .seconds(options.redialSeconds))
         }
@@ -639,3 +708,18 @@ public actor Instance {
         port = p
     }
 }
+
+/// A link that is still pairing.
+private struct Handshake {
+    let conn: LinkConnection
+    /// The challenge sent in this side's hello.
+    let nonce: String
+    let started: Date
+    /// The other side's hello, once it has come.
+    var hello: Hello? = nil
+}
+
+/// Links still pairing at once, at most.
+private let maxHandshakes = 4
+/// Seconds a link has to pair before it's closed.
+private let handshakeSeconds: Double = 10

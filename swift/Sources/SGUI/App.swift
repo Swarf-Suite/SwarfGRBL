@@ -289,6 +289,23 @@ struct SetupView: View {
                     }
                 }
                 GridRow {
+                    Text("Pairing code").foregroundStyle(Color.steel)
+                    if setup.role == .hub {
+                        HStack(spacing: 8) {
+                            Text(setup.linkCode).font(.system(size: 13, design: .monospaced)).textSelection(.enabled).frame(width: 150, alignment: .leading)
+                            Button("Copy") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(setup.linkCode, forType: .string)
+                            }
+                            .gccButton()
+                            Button("New code") { setup.linkCode = LinkAuth.newCode() }.gccButton()
+                                .help("The agent won’t link until it’s given the new code")
+                        }
+                    } else {
+                        TextField("The code shown in the hub’s Settings", text: $setup.linkCode).gccField().frame(width: 280)
+                    }
+                }
+                GridRow {
                     Text("Trial").foregroundStyle(Color.steel)
                     Toggle("Run alongside 1.0 (own port, folder and data; 1.0 is left alone)", isOn: $setup.trial)
                 }
@@ -312,6 +329,8 @@ struct SetupView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(isFirstRun ? Color.obsidian : Color.slate)
         .foregroundStyle(Color.offwhite)
+        .onAppear { setup = setup.withLinkCode() }
+        .onChange(of: setup.role) { setup = setup.withLinkCode() }
     }
 
     private var where_: String {

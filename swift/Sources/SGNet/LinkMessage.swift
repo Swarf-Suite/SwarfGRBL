@@ -1,8 +1,9 @@
 // What the two Macs say to each other over the instance link (a WebSocket from the agent to the
 // hub's /link), and the state a window renders.
 //
-//   hello      who I am (sent first by both sides)
-//   snapshot   my machine, job and console, sent after hello; then machine/job/console as they change.
+//   hello      who I am, with a nonce for the other side to answer (sent first by both sides)
+//   auth       my answer to the other side's nonce (LinkAuth); nothing else is handled until both check out
+//   snapshot   my machine, job and console, sent once paired; then machine/job/console as they change.
 //              Whichever Mac has the FoxAlien on USB is the authority; the other mirrors it.
 //   cmd        "do this on your machine", answered by result (the other Mac owns the machine)
 //   toast      a notification to show
@@ -15,7 +16,8 @@ import SGCore
 import SGLibrary
 import SGMachine
 
-public let linkProtocolVersion = 2
+/// 3: pairing (hello's nonce and auth).
+public let linkProtocolVersion = 3
 
 public enum Role: String, Codable, Sendable {
     case hub, agent
@@ -29,6 +31,8 @@ public struct Hello: Codable, Sendable, Equatable {
     public var replica: String
     /// The code it runs (to offer updating whichever Mac is behind).
     public var code: CodeVersion? = nil
+    /// The challenge the other side answers with auth.
+    public var nonce: String? = nil
 }
 
 /// One Mac's machine, as its MachineSession sees it.
@@ -60,6 +64,8 @@ public struct CommandResult: Codable, Sendable, Equatable {
 
 public enum LinkMessage: Codable, Sendable {
     case hello(Hello)
+    /// The answer to the other side's hello nonce.
+    case auth(proof: String)
     case snapshot(MachineView)
     case machine(MachineState)
     case job(JobState)

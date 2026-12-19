@@ -9,7 +9,7 @@
 //   GET    /api/files/:id            one item
 //   GET    /api/files/:id/content    the G-code
 //   DELETE /api/files/:id            move it to the Trash
-//   POST   /api/command              body = a Command as JSON; from this Mac only (scripts, rehearsals)
+//   POST   /api/command              body = a Command as JSON; from scripts on this Mac only (not web pages)
 
 import Foundation
 import SGCore
@@ -101,6 +101,10 @@ func makeHubApplication(instance: Instance, host: String, port: Int, onRunning: 
     // browser on the network mustn't be able to move the machine.
     router.post("/api/command") { request, context in
         guard context.fromThisMac else { return json(Result(ok: false, error: "Commands are only taken from this Mac"), status: .forbidden) }
+        // A web page open on this Mac can reach localhost too: refuse anything a browser sent (browsers
+        // always add Origin to a POST, and Sec-Fetch-* where they support it), and any Host but this
+        // Mac's own, which a DNS-rebinding page would give.
+        guard sentByScript(request) else { return json(Result(ok: false, error: "Commands aren’t taken from web pages"), status: .forbidden) }
         var request = request
         let body = try await request.collectBody(upTo: 1 << 20)
         let cmd: Command
@@ -191,4 +195,13 @@ struct APIMiddleware<Context: RequestContext>: RouterMiddleware {
         response.headers[.accessControlAllowOrigin] = "*"
         return response
     }
+}
+
+/// Whether a request came from a script on this Mac rather than a web page in a browser.
+func sentByScript(_ request: Request) -> Bool {
+    let h = request.headers
+    for name in ["origin", "sec-fetch-site", "sec-fetch-mode"] where h[HTTPField.Name(name)!] != nil { return false }
+    guard let host = request.head.authority else { return true }
+    let name = host.hasPrefix("[") ? String(host.prefix { $0 != "]" }.dropFirst()) : String(host.split(separator: ":").first ?? "")
+    return ["localhost", "127.0.0.1", "::1"].contains(name.lowercased())
 }

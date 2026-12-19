@@ -32,6 +32,9 @@ One native Mac app, **SwarfGRBL**, runs on both Macs. On first launch you choose
   library in `~/Documents/SwarfGRBL`.
 - **Agent** (Mac next to the machine): drives the machine over USB. **It streams each job from its own copy of the
   file**, so a Wi-Fi dropout can't starve the machine mid-cut, and it keeps working if the hub Mac is asleep or off.
+- **The Macs are paired.** The hub makes a pairing code (Settings, under This Mac), and the agent is given the same
+  code once. Each time they link, each Mac proves it has the code without sending it. Until it does, the link carries
+  nothing, so another device on the network can't watch or move the machine, or push the real agent off.
 - **Either Mac can own the machine**: whichever has it plugged in over USB drives it. The other Mac shows the same
   live position, progress and console, and can start, pause, stop, jog and zero it remotely.
 - **The library is fully synced.** Both Macs keep a complete copy, in an ordinary Finder folder. Changes on either
@@ -76,6 +79,10 @@ uses a new Bonjour name, so an old and a new app won't find each other.
 
 - **First launch** asks whether this Mac is the **Hub** or an **Agent**, its name, and whether the machine is on
   USB here, simulated, or not on this Mac. Change it later in **Settings** (⌘,).
+- **Pairing**: the hub shows its pairing code in Settings (**Copy**, or **New code** to stop the agent linking until
+  it's given the new one). Type it into the agent's Settings once. Case, spaces and dashes don't matter. Without it,
+  or with a different one, the Macs don't link and say why. Updating from a version without pairing: update both
+  Macs, then enter the code on the agent.
 - **No machine?** If none is found on USB (or, on the design Mac, the garage Mac isn't connected), a banner offers
   **Use the simulator**: the built-in GRBL simulator runs in its place, marked **SIM**, until **Back to the
   machine** or the next launch. It never moves the real machine, and the saved setup isn't changed.
@@ -140,7 +147,9 @@ at the top level. Re-sending a file with the same name replaces it, and the old 
   Optional headers: `X-Group` (a name that groups related files, such as side A and side B) and `X-Group-Index`
   (their order). The hub advertises itself over Bonjour as `_swarfgrbl._tcp`.
 - **Scripts on the hub Mac** can also send any command to the app (connect, start, hold, resume, stop…) with
-  `POST http://localhost:8080/api/command` and a JSON body. Requests from other computers are refused.
+  `POST http://localhost:8080/api/command` and a JSON body. Requests from other computers are refused, and so are
+  requests from web pages (anything with an `Origin` or `Sec-Fetch-*` header, or a `Host` other than `localhost` /
+  `127.0.0.1`), so a page open in a browser can't drive the machine.
 
 ## The UI
 

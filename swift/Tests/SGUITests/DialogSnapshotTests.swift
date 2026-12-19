@@ -87,4 +87,11 @@ import Testing
         try render("settings", SettingsView(), m)
         try render("startup", StartupCheck(s: m.state!).frame(width: 900), m)
     }
+
+    /// This Mac's role, with the pairing code on each side.
+    @Test func setup() async throws {
+        let m = model()
+        try render("setup-hub", SetupView(initial: AppSetup(role: .hub, name: "Design", machine: .none, linkCode: "K7QH-3XMP-9TWD"), isFirstRun: false), m)
+        try render("setup-agent", SetupView(initial: AppSetup(role: .agent, name: "Garage", machine: .usb), isFirstRun: false), m)
+    }
 }

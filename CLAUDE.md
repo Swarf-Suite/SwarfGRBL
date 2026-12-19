@@ -52,7 +52,10 @@ Module layering (each depends only on those above it; see `swift/Package.swift`)
 - **SGNet** — `Instance` is the whole running app minus the window. Hub: Hummingbird HTTP API (`POST /api/jobs` for
   SwarfPath/Fretboard, localhost-only `POST /api/command`), Bonjour `_swarfgrbl._tcp`, inbox watcher, and the `/link`
   WebSocket. Agent: dials the hub's `/link` (Bonjour or explicit URL) and keeps redialling. `LinkMessage.swift` defines
-  the link protocol (`hello`, `snapshot`, `cmd`/`result`, `toast`, `sync`; bump `linkProtocolVersion` on breaking changes).
+  the link protocol (`hello`, `auth`, `snapshot`, `cmd`/`result`, `toast`, `sync`; bump `linkProtocolVersion` on breaking changes).
+  A link is paired before anything else on it counts: both hellos carry a nonce, each side answers the other's with
+  an HMAC keyed by the shared pairing code (`LinkAuth.swift`, `AppSetup.linkCode`), and `Instance` only makes it
+  `link` once both check out. `/api/command` refuses browser requests (`sentByScript` in `HubServer.swift`).
 - **SGUI** — `AppModel` (window state; every button goes through `run(Command)`, refusals become toasts), SwiftUI
   panels and `Dialogs/`, the Metal toolpath view in `Viz/`, and `Updater` (self-update from the git checkout).
 - Executables: `SwarfGRBL` (the app, just calls `SwarfGRBLApp.main()`) and `swarfgrbl-cli` (headless CLI sender).
