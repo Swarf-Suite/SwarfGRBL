@@ -105,7 +105,7 @@ gh secret set SPARKLE_ED_PRIVATE_KEY < /tmp/k && rm /tmp/k
 **Keep the private key safe and never lose it.** Every installed copy only accepts updates signed with
 it. If it's lost, installed copies can't be updated, and everyone has to download the app again.
 
-### The Developer ID certificate (once the Apple Developer membership is active)
+### The Developer ID certificate
 
 1. On the design Mac, in Xcode: **Settings → Accounts → (team) → Manage Certificates → + → Developer ID
    Application**. That puts the certificate and its private key in the login keychain. Local builds

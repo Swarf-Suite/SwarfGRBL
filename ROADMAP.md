@@ -53,7 +53,7 @@ behind. Neither updates while a job runs on it. While a Mac has the machine on U
 | 6 | Metal 3D view and every dialog | ✅ |
 | 7 | Build, install and self-update: `scripts/build-app.sh`, update from git (either Mac can update the other), keep-awake while it owns the machine | ✅ |
 | 8 | Cut-over: both Macs run 2.0 (two-Mac rehearsal with the simulator, then on the FoxAlien: home, settings check, probe, surfacing, pause/resume, stop and resume from a line, self-update). 1.0's code removed (it's at tag `v1.0`). Tagged **v2.0** | ✅ |
-| 9 | Signed releases: Developer ID signing, the app's final name, release builds on GitHub, updates from Releases (see below) | ⬜ waiting for the Apple Developer membership |
+| 9 | Signed releases: Developer ID signing, the app's final name, release builds on GitHub, updates from Releases (see below) | ✅ |
 
 ### Phase 9: signed releases
 - ✅ **Name** agreed: **KerfLine** (since renamed SwarfGRBL, see Phase 10), "a GRBL sender built for the FoxAlien XE-Ultra 8080 and other GRBL 1.1 machines",
@@ -67,8 +67,7 @@ behind. Neither updates while a job runs on it. While a Mac has the machine on U
 - ✅ **Updates from Releases** with Sparkle 2, driven by the app's own update banner: either Mac can tell the other to
   update, never mid-job, and "behind" means an older version. Tested end to end with a local feed (ad-hoc signed).
 - ✅ The build-from-git updater stays for builds from the checkout.
-- ⬜ **Apple Developer membership** (applied 2026-11-18), then set the secrets (docs/RELEASING.md) and tag the first
-  release. Check it opens on a fresh Mac with no Gatekeeper warning, and that the relaunch after an update works.
+- ✅ **Apple Developer membership** active, Developer ID and notary secrets set (docs/RELEASING.md).
 - ✅ Released (v2.1–v2.3, signed and notarized); the website links to the download.
 
 ### Phase 10: the Swarf Suite

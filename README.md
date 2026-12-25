@@ -52,8 +52,7 @@ SwarfGRBL needs **macOS 26** on an Apple-silicon or Intel Mac.
 
 Get **[SwarfGRBL.dmg](https://github.com/Swarf-Suite/SwarfGRBL/releases/latest/download/SwarfGRBL.dmg)** from the
 [latest release](https://github.com/Swarf-Suite/SwarfGRBL/releases/latest), open it, and drag SwarfGRBL to Applications.
-Releases are signed with a Developer ID and notarized by Apple, so macOS opens them without a warning. (The first
-signed release is waiting on the Apple Developer membership; until it's out, build from source.)
+Releases are signed with a Developer ID and notarized by Apple, so macOS opens them without a warning.
 
 ### From source
 
