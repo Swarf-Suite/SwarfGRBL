@@ -95,6 +95,34 @@ import ImageIO
         #expect(count(px, (0x9a, 0x9a, 0x9a)) == all)
     }
 
+    /// A pocket, a V groove and a cut right through: the stock hides the toolpath, and the hole shows the background.
+    @Test func drawsTheStock() async throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
+        let r = try #require(ToolpathRenderer(device: device, sampleCount: 1))
+        let head = "(Stock: 60.00 x 40.00 x 8.00 mm)\n(Work zero [stock space]: X30.00 Y20.00 Z8.00)\nG21 G90\nG0 Z5\n"
+        let p = LoadedProgram(sha: "s", text: head + "G0 X-20 Y-10\nG1 Z-3 F500\nG1 X-5\nG1 Y8\nG1 X-20\nG1 Y-10\nG0 Z5\nG0 X12 Y0\nG1 Z-8.2\nG1 X20\nG0 Z5\n", rapidRate: 5000)
+        let c = Cutter(shape: .flat, diameter: 6)
+        let sim = StockSimulation(segments: p.analysis.segments, box: StockBox(bounds: try #require(p.stock), stated: true), cutter: c, points: 300)
+        r.setProgram(p.analysis.segments, bounds: p.analysis.bounds)
+        r.setStock(try #require(await sim.seek(sim.position(fraction: 0))))
+        r.setView(.top)
+        func lit(_ px: [UInt8]) -> Int { stride(from: 0, to: px.count, by: 4).count { px[$0 + 2] > 100 && Int(px[$0 + 2]) > Int(px[$0]) + 25 } }
+        var px = try #require(r.snapshot(width: 600, height: 450, sampleCount: 1))
+        let whole = lit(px)
+        #expect(whole > 10_000)
+        #expect(count(px, (0x9a, 0x9a, 0x9a)) == 0) // no toolpath over it
+        r.setStock(try #require(await sim.seek(sim.end)))
+        px = try #require(r.snapshot(width: 600, height: 450, sampleCount: 1))
+        #expect(lit(px) < whole - 1000) // the hole
+        r.setView(.iso)
+        r.setSimTool(Vec3(12, 0, -8))
+        px = try #require(r.snapshot(width: 600, height: 450, sampleCount: 1))
+        if let dir = ProcessInfo.processInfo.environment["SG_SNAPSHOT_DIR"] { writePNG(px, 600, 450, "\(dir)/viz-stock.png") }
+        r.setStock(nil)
+        px = try #require(r.snapshot(width: 600, height: 450, sampleCount: 1))
+        #expect(count(px, (0x9a, 0x9a, 0x9a)) > 50) // back to the toolpath
+    }
+
     func writePNG(_ px: [UInt8], _ w: Int, _ h: Int, _ path: String) {
         var rgba = px
         for i in stride(from: 0, to: rgba.count, by: 4) { rgba.swapAt(i, i + 2) }

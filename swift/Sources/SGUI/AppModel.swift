@@ -3,6 +3,7 @@
 
 import AppKit
 import Foundation
+import LocalAuthentication
 import SGCore
 import SGLibrary
 import SGMachine
@@ -350,6 +351,19 @@ public final class AppModel {
         } catch {
             toast(.error, error.localizedDescription)
             return false
+        }
+    }
+
+    /// Remove a forgotten start PIN, once macOS has checked it's this Mac's user (Touch ID or their password).
+    func forgetStartPin() async {
+        do {
+            guard try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "remove the PIN for starting jobs") else { return }
+            try await instance?.forgetStartPin()
+            await refresh()
+            toast(.info, "Start PIN removed")
+        } catch let e as LAError where [.userCancel, .appCancel, .systemCancel].contains(e.code) {
+        } catch {
+            toast(.error, error.localizedDescription)
         }
     }
 

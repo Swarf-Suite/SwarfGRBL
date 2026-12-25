@@ -106,6 +106,16 @@ import Testing
         try render("start-overrun", StartDialog(req: StartRequest(fileId: "a", next: false)), m)
     }
 
+    /// With a start PIN set, Start, Resume and Settings show its field.
+    @Test func startPin() async throws {
+        let m = model()
+        try render("pin-off", StartPinSettings(isSet: false).padding(20).frame(width: 640), m)
+        m.state?.config.startPin = hashStartPin("2468")
+        try render("start-pin", StartDialog(req: StartRequest(fileId: "a", next: false)), m)
+        try render("resume-pin", ResumeDialog(), m)
+        try render("pin-on", StartPinSettings(isSet: true).padding(20).frame(width: 640), m)
+    }
+
     /// Test runs: the Start dialog's choices, the job badge and check results.
     @Test func runModes() async throws {
         let m = model()

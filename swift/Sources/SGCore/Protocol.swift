@@ -324,6 +324,8 @@ public struct MachineConfig: Codable, Equatable, Sendable {
     public var jogFeedZ: Double
     public var rapidRate: Double
     public var probe: ProbeConfig
+    /// Salted hash of the PIN asked for before a job starts (`hashStartPin`); nil or empty when there's none.
+    public var startPin: String?
 
     /// The simulator's travel: an 800 x 800 x 120 mm machine homing to the positive corner (GRBL's
     /// default). The FoxAlien homes front-left, so its travel is positive; the start-up check
@@ -346,6 +348,7 @@ public struct MachineConfig: Codable, Equatable, Sendable {
         if let v = p.jogFeedZ { jogFeedZ = v }
         if let v = p.rapidRate { rapidRate = v }
         if let v = p.probe { probe = v }
+        if let v = p.startPin { startPin = v.isEmpty ? nil : v }
     }
 }
 
@@ -358,9 +361,11 @@ public struct MachineConfigPatch: Codable, Equatable, Sendable {
     public var jogFeedZ: Double?
     public var rapidRate: Double?
     public var probe: ProbeConfig?
+    /// The hash, or empty for no PIN. Only `setStartPin` changes it: `saveConfig` commands leave it alone.
+    public var startPin: String?
     public init(
         envelope: Bounds? = nil, safeZ: Double? = nil, jogSteps: [Double]? = nil, jogFeedXY: Double? = nil,
-        jogFeedZ: Double? = nil, rapidRate: Double? = nil, probe: ProbeConfig? = nil
+        jogFeedZ: Double? = nil, rapidRate: Double? = nil, probe: ProbeConfig? = nil, startPin: String? = nil
     ) {
         self.envelope = envelope
         self.safeZ = safeZ
@@ -369,6 +374,7 @@ public struct MachineConfigPatch: Codable, Equatable, Sendable {
         self.jogFeedZ = jogFeedZ
         self.rapidRate = rapidRate
         self.probe = probe
+        self.startPin = startPin
     }
 }
 
@@ -483,7 +489,8 @@ public enum Command: Equatable, Sendable {
     /// `group`: run the rest of the file's group after it. `fromLine`: resume from this stream line.
     /// `spindleOff`: the user confirmed running a program that cuts with the spindle off (see `spindleOffCut`).
     /// `mode`: a test run (limit depth, air cut, check mode); nil for a normal cut.
-    case start(fileId: String, group: Bool?, fromLine: Int?, spindleOff: Bool? = nil, mode: RunMode? = nil)
+    /// `pin`: the start PIN, when one is set. `startNext` doesn't need it: the group was started with it.
+    case start(fileId: String, group: Bool?, fromLine: Int?, spindleOff: Bool? = nil, mode: RunMode? = nil, pin: String? = nil)
     case spindleStop
     /// `zSet`: the user confirmed that Z is right for the new bit although it hasn't been probed or zeroed since the
     /// last file (a tool length setter, or a collet stop). Without it, a bit change on the old bit's Z is refused.
@@ -510,6 +517,8 @@ public enum Command: Equatable, Sendable {
     case saveMacro(macro: Macro)
     case deleteMacro(id: String)
     case saveConfig(config: MachineConfigPatch)
+    /// Set, change or (nil `pin`) remove the start PIN. `current` is needed when there is one.
+    case setStartPin(pin: String?, current: String?)
     /// Pull the latest code, rebuild and relaunch that Mac's app.
     case update(target: UpdateTarget)
 
@@ -553,13 +562,14 @@ public enum Command: Equatable, Sendable {
         case .saveMacro: "saveMacro"
         case .deleteMacro: "deleteMacro"
         case .saveConfig: "saveConfig"
+        case .setStartPin: "setStartPin"
         case .update: "update"
         }
     }
 
     /// Library, macro and config commands (synced between the Macs rather than sent to the machine).
     public var isLibraryCommand: Bool {
-        ["deleteFile", "renameFile", "moveFile", "createFolder", "renameFolder", "deleteFolder", "saveMacro", "deleteMacro", "saveConfig"]
+        ["deleteFile", "renameFile", "moveFile", "createFolder", "renameFolder", "deleteFolder", "saveMacro", "deleteMacro", "saveConfig", "setStartPin"]
             .contains(type)
     }
 
@@ -571,7 +581,7 @@ public enum Command: Equatable, Sendable {
 
 extension Command: Codable {
     private enum Key: String, CodingKey {
-        case type, port, x, y, z, feed, zSet, mode, axes, axis, line, id, fileId, group, fromLine, spindleOff, setting, value, kind, action, name, folder, path, to, macro, config, target, request
+        case type, port, x, y, z, feed, zSet, mode, axes, axis, line, id, fileId, group, fromLine, spindleOff, setting, value, kind, action, name, folder, path, to, macro, config, target, request, pin, current
     }
 
     public init(from decoder: Decoder) throws {
@@ -607,7 +617,7 @@ extension Command: Codable {
                 fileId: try s(.fileId), group: try c.decodeIfPresent(Bool.self, forKey: .group),
                 fromLine: try c.decodeIfPresent(Int.self, forKey: .fromLine),
                 spindleOff: try c.decodeIfPresent(Bool.self, forKey: .spindleOff),
-                mode: try c.decodeIfPresent(RunMode.self, forKey: .mode))
+                mode: try c.decodeIfPresent(RunMode.self, forKey: .mode), pin: try c.decodeIfPresent(String.self, forKey: .pin))
         case "spindleStop": self = .spindleStop
         case "startNext":
             self = .startNext(zSet: try c.decodeIfPresent(Bool.self, forKey: .zSet), mode: try c.decodeIfPresent(RunMode.self, forKey: .mode))
@@ -629,6 +639,8 @@ extension Command: Codable {
         case "saveMacro": self = .saveMacro(macro: try c.decode(Macro.self, forKey: .macro))
         case "deleteMacro": self = .deleteMacro(id: try s(.id))
         case "saveConfig": self = .saveConfig(config: try c.decode(MachineConfigPatch.self, forKey: .config))
+        case "setStartPin":
+            self = .setStartPin(pin: try c.decodeIfPresent(String.self, forKey: .pin), current: try c.decodeIfPresent(String.self, forKey: .current))
         case "update": self = .update(target: try c.decode(UpdateTarget.self, forKey: .target))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "Unknown command \(type)")
@@ -658,7 +670,8 @@ extension Command: Codable {
         case .homeAxis(let axis): try c.encode(axis, forKey: .axis)
         case .mdi(let line): try c.encode(line, forKey: .line)
         case .runMacro(let id), .deleteMacro(let id): try c.encode(id, forKey: .id)
-        case .start(let fileId, let group, let fromLine, let spindleOff, let mode):
+        case .start(let fileId, let group, let fromLine, let spindleOff, let mode, let pin):
+            try c.encodeIfPresent(pin, forKey: .pin)
             try c.encode(fileId, forKey: .fileId)
             try c.encodeIfPresent(group, forKey: .group)
             try c.encodeIfPresent(fromLine, forKey: .fromLine)
@@ -680,6 +693,9 @@ extension Command: Codable {
             try c.encode(to, forKey: .to)
         case .saveMacro(let macro): try c.encode(macro, forKey: .macro)
         case .saveConfig(let config): try c.encode(config, forKey: .config)
+        case .setStartPin(let pin, let current):
+            try c.encodeIfPresent(pin, forKey: .pin)
+            try c.encodeIfPresent(current, forKey: .current)
         case .update(let target): try c.encode(target, forKey: .target)
         case .probe(let request): try c.encode(request, forKey: .request)
         case .setSetting(let setting, let value):

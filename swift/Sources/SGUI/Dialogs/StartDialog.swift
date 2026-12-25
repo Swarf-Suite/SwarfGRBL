@@ -14,6 +14,7 @@ struct StartDialog: View {
     @State private var zSetByHand = false
     @State var run = RunChoice()
     @State private var tracing = false
+    @State private var pin = ""
 
     var body: some View {
         @Bindable var model = model
@@ -54,7 +55,9 @@ struct StartDialog: View {
         // "Start next" runs a group that was checked (and confirmed) when it started.
         let offCuts = req.next || noSpindle ? [] : ([item] + (wholeGroup ? following : [])).compactMap { f in f.spindleOffCut.map { (f.name, $0) } }
         let travelBlocked = !overruns.isEmpty && m.homed == true
-        let blocked = (!offCuts.isEmpty && !spindleByHand) || travelBlocked || staleZ || modeProblem != nil
+        // A group was started with the PIN, so its next files don't ask again.
+        let needsPin = !req.next && s.config.needsStartPin
+        let blocked = (needsPin && pin.isEmpty) || (!offCuts.isEmpty && !spindleByHand) || travelBlocked || staleZ || modeProblem != nil
 
         return DialogFrame(eyebrow: eyebrow, title: item.name, width: 600) {
             if !following.isEmpty {
@@ -128,6 +131,7 @@ struct StartDialog: View {
                 check("Dust collection on, and nobody near the machine")
                 if remote { check("Someone can reach the machine's emergency stop") }
             } }
+            if needsPin { StartPinField(pin: $pin) }
         } actions: {
             Button("Cancel") { dismiss() }.gccButton().keyboardShortcut(.cancelAction).disabled(busy)
             Button(busy ? "Starting…" : (req.next ? "▶ Start next" : "▶ Start") + (mode == nil ? "" : " · \(run.kind.rawValue.lowercased())")) {
@@ -135,14 +139,15 @@ struct StartDialog: View {
                 Task {
                     let ok = await model.run(req.next ? .startNext(zSet: zSetByHand ? true : nil, mode: mode) : .start(
                         fileId: item.id, group: following.isEmpty ? nil : wholeGroup, fromLine: nil, spindleOff: offCuts.isEmpty ? nil : true,
-                        mode: mode))
+                        mode: mode, pin: needsPin ? pin : nil))
                     busy = false
+                    pin = ""
                     if ok { dismiss() }
                 }
             }
             .gccButton(.primary, .large).keyboardShortcut(.defaultAction).disabled(busy || blocked)
             .help(travelBlocked ? "The program goes outside the machine's travel from this work zero"
-                : staleZ ? "Probe Z with the new bit first" : modeProblem ?? "")
+                : staleZ ? "Probe Z with the new bit first" : modeProblem ?? (needsPin && pin.isEmpty ? "Enter the PIN first" : ""))
         }
     }
 

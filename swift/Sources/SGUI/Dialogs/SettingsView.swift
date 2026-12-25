@@ -42,6 +42,7 @@ struct SettingsView: View {
                     .font(.system(size: 12))
                 Muted("While the machine is connected and busy (a job running, paused or waiting for a bit change, or jogging, homing or probing), this Mac's screen stays on and it doesn't sleep. Saved straight away, for this Mac only. Closing a laptop's lid still sleeps it.")
             }
+            section("Start PIN") { StartPinSettings(isSet: s.config.needsStartPin) }
             section("Machine travel (mm)") {
                 HStack(spacing: 12) {
                     Field(label: "X") { NumberField(value: $travel.x) }

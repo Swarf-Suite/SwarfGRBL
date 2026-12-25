@@ -59,6 +59,49 @@ vertex VOut lmain(uint vid [[vertex_id]],
 }
 
 fragment float4 fmain(VOut in [[stage_in]]) { return in.color; }
+
+// The simulated stock: a height field, drawn straight from its heights. Two triangles per square of the grid, then
+// the four outer sides. Squares cut right through aren't drawn, so the grid shows through the hole.
+struct StockUniforms { float4x4 mvp; float4 origin; float4 eye; uint2 size; float bottom; float top; };
+struct StockOut { float4 position [[position]]; float3 world; };
+
+constant uint2 square[6] = { uint2(0, 0), uint2(1, 0), uint2(1, 1), uint2(0, 0), uint2(1, 1), uint2(0, 1) };
+
+vertex StockOut stockTop(uint vid [[vertex_id]], const device float *z [[buffer(0)]], constant StockUniforms &u [[buffer(2)]]) {
+    uint cell = vid / 6;
+    uint2 c = uint2(cell % (u.size.x - 1), cell / (u.size.x - 1));
+    float through = u.bottom + 0.001;
+    float highest = max(max(z[c.y * u.size.x + c.x], z[c.y * u.size.x + c.x + 1]), max(z[(c.y + 1) * u.size.x + c.x], z[(c.y + 1) * u.size.x + c.x + 1]));
+    uint2 p = c + square[vid % 6];
+    StockOut o;
+    o.world = float3(u.origin.xy + float2(p) * u.origin.zw, max(z[p.y * u.size.x + p.x], u.bottom));
+    o.position = highest <= through ? float4(0, 0, -2, 1) : u.mvp * float4(o.world, 1);
+    return o;
+}
+
+vertex StockOut stockSide(uint vid [[vertex_id]], const device float *z [[buffer(0)]], constant StockUniforms &u [[buffer(2)]]) {
+    uint i = vid / 6, w = u.size.x - 1, h = u.size.y - 1;
+    uint2 q = square[vid % 6], p;
+    if (i < w) p = uint2(i + q.x, 0);
+    else if (i < 2 * w) p = uint2(i - w + q.x, h);
+    else if (i < 2 * w + h) p = uint2(0, i - 2 * w + q.x);
+    else p = uint2(w, i - 2 * w - h + q.x);
+    StockOut o;
+    o.world = float3(u.origin.xy + float2(p) * u.origin.zw, q.y == 0 ? u.bottom : max(z[p.y * u.size.x + p.x], u.bottom));
+    o.position = u.mvp * float4(o.world, 1);
+    return o;
+}
+
+fragment float4 stockColor(StockOut in [[stage_in]], constant StockUniforms &u [[buffer(2)]]) {
+    float3 n = normalize(cross(dfdx(in.world), dfdy(in.world)));
+    if (dot(n, u.eye.xyz - in.world) < 0) n = -n;
+    float light = 0.42 + 0.58 * saturate(dot(n, normalize(float3(-0.45, -0.6, 1.0))));
+    // Untouched top: darker. Cut faces: pale wood, darker the deeper they are.
+    float depth = saturate((u.top - in.world.z) / max(u.top - u.bottom, 0.001));
+    bool cut = in.world.z < u.top - 0.004;
+    float3 c = cut ? mix(float3(0.86, 0.70, 0.47), float3(0.62, 0.45, 0.27), depth) : float3(0.50, 0.42, 0.32);
+    return float4(c * light, 1);
+}
 """
 
 enum VizColor {
@@ -109,12 +152,24 @@ private struct Uniforms {
     var floorZ: Float = -.infinity
 }
 
+private struct StockUniforms {
+    var mvp: simd_float4x4
+    /// x, y of the first point, and the distance between points.
+    var origin: SIMD4<Float>
+    var eye: SIMD4<Float>
+    var size: SIMD2<UInt32>
+    var bottom: Float
+    var top: Float
+}
+
 @MainActor
 final class ToolpathRenderer: NSObject, MTKViewDelegate {
     let device: MTLDevice
     private let queue: MTLCommandQueue
     private let linePipeline: MTLRenderPipelineState
     private let triPipeline: MTLRenderPipelineState
+    private let stockTopPipeline: MTLRenderPipelineState
+    private let stockSidePipeline: MTLRenderPipelineState
     private let depth: MTLDepthStencilState
     private let background: MTLDepthStencilState
     weak var view: MTKView?
@@ -131,6 +186,10 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
     private var axes: Mesh?
     private var tool: Mesh?
     private var toolAt: SIMD3<Float>?
+    /// The simulated stock; while there is one it's drawn instead of the toolpath.
+    private var stock: (z: MTLBuffer, width: Int, height: Int, step: SIMD2<Double>, bounds: Bounds)?
+    /// The bit's tip in the simulation's playback (drawn instead of the machine's).
+    private var simTool: SIMD3<Float>?
     private var toolScale: Float = 1.2
     private var axesScale: Float = 1
     private var bounds: Bounds?
@@ -139,7 +198,8 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
 
     /// What a view fits: the program plus work zero and its axes, so the gizmo stays on screen.
     private var fitBounds: Bounds? {
-        guard let b = bounds else { return nil }
+        guard var b = bounds else { return nil }
+        if let s = stock?.bounds { b = Bounds(min: simd_min(b.min, s.min), max: simd_max(b.max, s.max)) }
         let a = Double(20 * axesScale)
         return Bounds(min: Vec3(Swift.min(b.min.x, 0), Swift.min(b.min.y, 0), Swift.min(b.min.z, 0)),
             max: Vec3(Swift.max(b.max.x, a), Swift.max(b.max.y, a), Swift.max(b.max.z, a)))
@@ -149,16 +209,18 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
         guard let queue = device.makeCommandQueue(),
             let library = try? device.makeLibrary(source: shaderSource, options: nil)
         else { return nil }
-        func pipeline(_ vertex: String) -> MTLRenderPipelineState? {
+        func pipeline(_ vertex: String, _ fragment: String = "fmain") -> MTLRenderPipelineState? {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
-            d.fragmentFunction = library.makeFunction(name: "fmain")
+            d.fragmentFunction = library.makeFunction(name: fragment)
             d.colorAttachments[0].pixelFormat = .bgra8Unorm
             d.depthAttachmentPixelFormat = .depth32Float
             d.rasterSampleCount = sampleCount
             return try? device.makeRenderPipelineState(descriptor: d)
         }
-        guard let lp = pipeline("lmain"), let tp = pipeline("vmain") else { return nil }
+        guard let lp = pipeline("lmain"), let tp = pipeline("vmain"),
+            let st = pipeline("stockTop", "stockColor"), let ss = pipeline("stockSide", "stockColor")
+        else { return nil }
         let ds = MTLDepthStencilDescriptor()
         ds.depthCompareFunction = .lessEqual
         ds.isDepthWriteEnabled = true
@@ -169,6 +231,8 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
         self.queue = queue
         linePipeline = lp
         triPipeline = tp
+        stockTopPipeline = st
+        stockSidePipeline = ss
         self.depth = depth
         self.background = background
         super.init()
@@ -237,6 +301,22 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
     func setFloor(_ z: Double?) {
         guard z != floorZ else { return }
         floorZ = z
+        redraw()
+    }
+
+    /// Show the simulated stock (nil: the toolpath). A newly shown stock is fitted into the view.
+    func setStock(_ f: StockField?) {
+        let had = stock?.bounds
+        stock = f.flatMap { f in
+            device.makeBuffer(bytes: f.z, length: f.z.count * MemoryLayout<Float>.stride, options: .storageModeShared)
+                .map { ($0, f.width, f.height, f.step, f.bounds) }
+        }
+        if let b = stock?.bounds, b != had { setView(viewName) }
+        redraw()
+    }
+
+    func setSimTool(_ p: Vec3?) {
+        simTool = p.map { SIMD3<Float>($0) }
         redraw()
     }
 
@@ -364,7 +444,19 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
         grid.forEach { draw($0) }
         enc.setDepthStencilState(depth)
         draw(envelope)
-        if let paths {
+        if let s = stock {
+            let b = s.bounds
+            var u = StockUniforms(
+                mvp: vp, origin: SIMD4(Float(b.min.x), Float(b.min.y), Float(s.step.x), Float(s.step.y)), eye: SIMD4(camera.eye, 1),
+                size: SIMD2(UInt32(s.width), UInt32(s.height)), bottom: Float(b.min.z), top: Float(b.max.z))
+            enc.setVertexBuffer(s.z, offset: 0, index: 0)
+            enc.setVertexBytes(&u, length: MemoryLayout<StockUniforms>.stride, index: 2)
+            enc.setFragmentBytes(&u, length: MemoryLayout<StockUniforms>.stride, index: 2)
+            enc.setRenderPipelineState(stockTopPipeline)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: (s.width - 1) * (s.height - 1) * 6)
+            enc.setRenderPipelineState(stockSidePipeline)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: (s.width - 1 + s.height - 1) * 2 * 6)
+        } else if let paths {
             // What's still to cut, then what's been cut on top of it, so later, deeper passes over the same place
             // never hide the gold.
             let done = min(doneCount, paths.count)
@@ -374,7 +466,7 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
             enc.setDepthStencilState(depth)
         }
         draw(axes, scaleMatrix(axesScale))
-        if let t = toolAt { draw(tool, translate(t) * scaleMatrix(toolScale)) }
+        if let t = simTool ?? toolAt { draw(tool, translate(t) * scaleMatrix(toolScale)) }
         enc.endEncoding()
     }
 

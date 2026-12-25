@@ -163,3 +163,33 @@ Use scrap and a simple pocket or profile file.
 - ⬜ Banners (alarms, settings, travel) still show at the top; toasts still appear.
 - ⬜ (Affected) The normal window: buttons and the DRO are the same size as before; Probe, Resume and Start dialogs open
   as before (the sheets moved into a shared modifier).
+
+## 14. Start PIN (Settings ▸ Start PIN)
+
+- ⬜ With no PIN set, Start and Resume look and work as before.
+- ⬜ Set a PIN on one Mac: Start on both Macs shows "PIN to start", and Start stays greyed until something is typed.
+- ⬜ A wrong PIN is refused after about a second ("That's not the PIN") and nothing moves; the right one starts the job.
+- ⬜ Resume from a line asks for it; Resume after Hold doesn't. Hold and Stop never ask.
+- ⬜ A file group: the PIN is asked for once, not again at each Start next.
+- ⬜ Garage mode: the PIN can be typed in the Start dialog there.
+- ⬜ Change it and turn it off with the current PIN; a wrong current PIN is refused.
+- ⬜ **Forgot it?** asks for Touch ID or the Mac's password, then removes the PIN. Cancelling keeps it.
+- ⬜ (Affected) Saving other machine settings keeps the PIN and the settings on both Macs.
+
+## 15. Stock view (3D view ▸ Stock)
+
+- ⬜ Pick a SwarfPath file and click **Stock**: a block the size of the real stock appears with the finished cuts in it.
+  Compare it with SwarfPath's own simulation.
+- ⬜ Play, pause and drag the slider both ways: cuts appear and disappear in order, with the cone at the cutter.
+- ⬜ Orbit, zoom, pan and the Iso / Top / Front / Right buttons work; holes cut right through show the grid.
+- ⬜ A file group: choose the last file. It says "After …" and shows the earlier files' cuts.
+- ⬜ A V-bit file shows V grooves, a ball-nose file shows rounded ones.
+- ⬜ A file that names no bit says "(assumed)" in amber. **Change…** sets another bit and the picture updates.
+- ⬜ A surfacing program shows a 24 mm cutter's passes.
+- ⬜ Run a job with Stock showing: it follows the cutting ("Following the job"), on both Macs, and the job runs smoothly.
+- ⬜ Test cut: the stock shows only the limited depth. Air cut and Check: the stock stays whole.
+- ⬜ Stop part way, then resume: the stock carries on from the same place.
+- ⬜ A very big 3D file: "Working out the stock…" shows briefly and the window stays responsive.
+- ⬜ No false "rapid move goes through uncut stock" warnings on files you know are good. If one appears, note the file and line.
+- ⬜ (Affected) **Toolpath** view: lines, gold progress, Show down to and Follow cutter work as before. The choice of
+  Toolpath or Stock is remembered. Garage mode has it too.

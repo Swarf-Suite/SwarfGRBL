@@ -11,11 +11,20 @@ public struct LoadedProgram: Sendable {
     public var analysis: ProgramAnalysis
     /// Source line of each streamed line, to turn a streamed-line count into a source line.
     public var streamSources: [Int]
+    /// The stock the file's header states, if it does.
+    public var stock: Bounds?
+    /// The bit the simulated stock is cut with, unless one is set by hand.
+    public var cutter: Cutter
+    /// Its place in a set of files (`fileInSet`).
+    public var fileInSet: Int
 
     public init(sha: String, text: String, rapidRate: Double) {
         self.sha = sha
         analysis = analyzeProgram(text, options: InterpreterOptions(rapidRate: rapidRate))
         streamSources = streamableLines(text).map(\.source)
+        stock = statedStock(text)
+        cutter = Cutter(text, bit: analysis.bit)
+        fileInSet = SGCore.fileInSet(text)
     }
 }
 

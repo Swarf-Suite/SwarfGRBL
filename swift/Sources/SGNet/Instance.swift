@@ -321,9 +321,27 @@ public actor Instance {
         case .deleteFolder(let path): try await library.deleteFolder(path)
         case .saveMacro(let m): try await library.saveMacro(m)
         case .deleteMacro(let id): try await library.deleteMacro(id)
-        case .saveConfig(let patch): _ = try await library.saveConfig(patch)
+        case .saveConfig(var patch):
+            patch.startPin = nil // only with the current PIN, below
+            _ = try await library.saveConfig(patch)
+        case .setStartPin(let pin, let current):
+            if let pin, let problem = startPinProblem(pin) { throw MachineError("\(problem) for the PIN") }
+            try await checkStartPin(current, missing: "Enter the current PIN to change it")
+            _ = try await library.saveConfig(MachineConfigPatch(startPin: pin.map { hashStartPin($0) } ?? ""))
         default: break
         }
+    }
+
+    private func checkStartPin(_ pin: String?, missing: String) async throws {
+        if await library.config().acceptsStartPin(pin) { return }
+        guard let pin, !pin.isEmpty else { throw MachineError(missing) }
+        try? await Task.sleep(for: .seconds(1)) // slows down guessing
+        throw MachineError("That's not the PIN")
+    }
+
+    /// Remove a forgotten start PIN. Only for this Mac's window, after macOS has checked the user (never a command).
+    public func forgetStartPin() async throws {
+        _ = try await library.saveConfig(MachineConfigPatch(startPin: ""))
     }
 
     private func relay(_ cmd: Command, by: String) async throws {
@@ -354,7 +372,8 @@ public actor Instance {
             if await session.isJobActive { throw MachineError("Can't disconnect while a job is running") }
             autoConnect = false
             await session.disconnect()
-        case .start(let fileId, let group, let fromLine, let spindleOff, let mode):
+        case .start(let fileId, let group, let fromLine, let spindleOff, let mode, let pin):
+            try await checkStartPin(pin, missing: "Enter the PIN to start a job")
             try await startJob(fileId, runGroup: group == true, fromLine: fromLine, spindleOff: spindleOff == true, mode: mode, by: by)
         case .startNext(let zSet, let mode):
             try await startNext(zSet: zSet == true, mode: mode, by: by)

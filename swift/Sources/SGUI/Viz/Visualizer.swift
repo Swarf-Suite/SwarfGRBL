@@ -86,6 +86,9 @@ struct Visualizer: View {
     @Environment(AppModel.self) private var model
     let s: AppState
     @State private var viz = VizController()
+    @State private var stock = StockController()
+    /// Show the simulated stock instead of the toolpath.
+    @AppStorage("swarfgrbl.vizStock") private var showStock = false
     /// Program below this work Z is hidden (nil: show it all).
     @State private var floorZ: Double?
     /// During a job, hide what's below the cutter's depth (the passes it hasn't reached).
@@ -126,6 +129,12 @@ struct Visualizer: View {
         .task(id: item.map { "\($0.id)/\($0.sha256)" } ?? "") {
             await viz.show(item, model: model, rapidRate: s.config.rapidRate)
         }
+        .task(id: stockKey(showingJob, item)) {
+            stock.renderer = viz.renderer
+            guard showStock, let item, let p = viz.program, p.sha == item.sha256 else { return stock.clear() }
+            stock.follow(stockLine(showingJob, p))
+            await stock.load(p, item: item, mode: showingJob ? s.job.mode : nil, library: s.library, store: model.instance?.library)
+        }
         .onChange(of: progressKey(showingJob), initial: true) { updateProgress(showingJob) }
         .onChange(of: viz.program?.sha) { updateProgress(showingJob) }
         .onChange(of: connected ? s.machine.wpos : nil, initial: true) { _, p in viz.renderer?.setTool(p) }
@@ -141,6 +150,21 @@ struct Visualizer: View {
         return floorZ
     }
 
+    /// What the simulated stock depends on, besides how far the job has got.
+    private func stockKey(_ showingJob: Bool, _ item: LibraryItem?) -> String {
+        guard showStock, let item, let p = viz.program, p.sha == item.sha256 else { return "" }
+        let c = stock.cutters[p.sha].map(\.label) ?? ""
+        let before = s.library.filter { $0.group != nil && $0.group == item.group }.map { "\($0.groupIndex ?? 0):\($0.sha256):\(stock.cutters[$0.sha256]?.label ?? "")" }
+        return "\(item.id)/\(p.sha)/\(c)/\(showingJob ? s.job.mode?.label ?? "" : "")/\(item.groupIndex ?? 0)/\(before.sorted().joined(separator: ","))"
+    }
+
+    /// The source line a job has cut to (check mode cuts nothing); nil for a preview.
+    private func stockLine(_ showingJob: Bool, _ p: LoadedProgram) -> Int? {
+        guard showingJob else { return nil }
+        if s.job.mode?.isCheck == true { return -1 }
+        return doneSourceLine(s.job, p, plannerFree: s.machine.buffer?.planner, plannerSize: viz.plannerSize)
+    }
+
     private func progressKey(_ showingJob: Bool) -> [Int] {
         let j = s.job
         return [showingJob ? 1 : 0, j.status.hashValue, j.ackedLines, j.resumeLine ?? -2, j.cuttingLine ?? -2, s.machine.buffer?.planner ?? -1]
@@ -150,9 +174,11 @@ struct Visualizer: View {
         if let p = s.machine.buffer?.planner { viz.plannerSize = max(viz.plannerSize, p) }
         guard showingJob, let p = viz.program else {
             viz.renderer?.setProgress(-1)
+            stock.follow(nil)
             return
         }
         viz.renderer?.setProgress(doneSourceLine(s.job, p, plannerFree: s.machine.buffer?.planner, plannerSize: viz.plannerSize))
+        stock.follow(stockLine(showingJob, p))
     }
 
     @ViewBuilder
@@ -185,16 +211,28 @@ struct Visualizer: View {
                                 .gccButton(viz.view == v ? .normal : .ghost, .small, active: viz.view == v)
                         }
                     }
-                    if let b = viz.program?.analysis.bounds, b.max.z - b.min.z > 0.01 {
+                    HStack(spacing: 4) {
+                        Button("Toolpath") { showStock = false }.gccButton(showStock ? .ghost : .normal, .small, active: !showStock)
+                        Button("Stock") { showStock = true }.gccButton(showStock ? .normal : .ghost, .small, active: showStock)
+                            .help("Simulate the cutting: what's left of the stock")
+                    }
+                    if showStock {
+                        if item != nil { StockControl(stock: stock, sha: viz.program?.sha, live: showingJob) }
+                    } else if let b = viz.program?.analysis.bounds, b.max.z - b.min.z > 0.01 {
                         DepthControl(bottom: b.min.z, top: b.max.z, floorZ: $floorZ, follow: $followDepth, showingJob: showingJob)
                     }
                 }
             }
             Spacer()
             HStack(spacing: 14) {
-                Legend(color: Color(hex: 0x9a9a9a), text: "To cut")
-                Legend(color: .gold, text: "Cut")
-                Legend(color: Color(hex: 0x4a4a4a), text: "Rapid")
+                if showStock {
+                    Legend(color: Color(hex: 0x806b52), text: "Untouched")
+                    Legend(color: Color(hex: 0xdbb378), text: "Cut (simulated)")
+                } else {
+                    Legend(color: Color(hex: 0x9a9a9a), text: "To cut")
+                    Legend(color: .gold, text: "Cut")
+                    Legend(color: Color(hex: 0x4a4a4a), text: "Rapid")
+                }
                 if connected {
                     Legend(color: Color(hex: 0x5a5a5a), text: "Machine travel", box: true)
                         .help("Everywhere the spindle can reach, from homing and the travel in Settings")

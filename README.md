@@ -304,6 +304,23 @@ In **Macros**, edit a macro and tick **Show as a button in the Position panel**:
 enabled when the machine is idle and no job is running. The default **Park** macro (cutter to the back corner, out
 of the way of the work area) is pinned already. Pinned macros sync between the Macs like the rest.
 
+## Seeing the stock cut
+
+**Stock** in the 3D view (next to **Toolpath**) shows the piece of material as the program leaves it, instead of the
+lines. Press play or drag the slider to watch it being cut; during a job it follows the job, by lines finished.
+
+- **The stock** comes from the file: SwarfPath writes its size and where work zero sits on it. Other files don't say, so
+  a block around the cuts is drawn, marked *assumed*.
+- **The bit** comes from the file's header too. If it isn't named, a 6 mm flat bit is assumed: **Change…** sets the
+  diameter and shape (flat, ball or V) for the picture. It doesn't change the program.
+- **A file group:** earlier files from the same stock are cut first, so file 3 shows what files 1 and 2 left.
+- **Test runs:** a test cut shows its limited depth, and an air cut or check leaves the stock whole.
+- It says how far the program cuts below the stock (into the spoilboard), and warns, with the line number, when a
+  **rapid move goes through uncut stock**. That's only checked when the file gives both the stock and the bit.
+
+It's a picture worked out from the program, not a measurement: it can't know about clamps, a wrong work zero, a
+different bit or stock that isn't the stated size, and it never stops a job from starting.
+
 ## Garage mode
 
 **View ▸ Garage Mode** (⌃⌘G) is for standing at the machine: the window goes full screen and shows the position in
@@ -312,6 +329,15 @@ and tools are hidden; pick the file from the menu at the top right (files run la
 screen stays on for as long as garage mode is open. Every dialog and check is the same as in the normal window.
 **Leave garage mode** (or ⌃⌘G again) goes back, and out of full screen if garage mode put it there. Each Mac
 remembers its own choice, so the garage Mac can open straight into it.
+
+## Start PIN
+
+If other people can get at either Mac, set a PIN of 4 to 12 digits in **Settings ▸ Start PIN**. Starting a job, or
+resuming one from a line, then asks for it on both Macs; the Mac with the machine checks it, so a script's
+`/api/command` needs it too (`"pin"`). The next file of a group, carrying on after Hold, jogging, macros, typed
+commands and Stop don't ask. Changing or turning off the PIN needs the current one; **Forgot it?** removes it with that
+Mac's password or Touch ID. It's there to prevent accidents and is not strong security: only a salted hash is stored,
+but a short PIN can be guessed by someone with access to the files. Both Macs need a version that has the PIN.
 
 ## Job history
 

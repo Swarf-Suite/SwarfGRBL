@@ -389,6 +389,38 @@ actor Got {
         #expect(await m.hub.state().history?.count == 3)
     }
 
+    @Test func aStartPinIsAskedForByTheMacWithTheMachine() async throws {
+        let m = Macs()
+        try await m.startHub(machine: .none)
+        try await m.startAgent(machine: .simulator(FakeGrblOptions(speed: 20, homingRequired: false, bootDelayMs: 0)))
+        defer { Task { await m.stop() } }
+        #expect(await until { await m.hub.state().link.agentConnected })
+        try await m.agent.execute(.connect(port: nil), by: "Garage")
+        let item = try await m.hub.library.add(Data("G21 G90\nG0 Z5\nM3 S10000\nG1 X5 F3000\nG0 Z5\n".utf8), AddOptions(name: "pin.nc"))
+        #expect(await until { let s = await m.hub.state(); return s.machine.status == .idle && s.link.machineOn == "Garage" })
+        #expect(await until { await m.agent.library.content(item.id) != nil })
+
+        await #expect(throws: MachineError.self) { try await m.hub.execute(.setStartPin(pin: "12", current: nil), by: "Design") }
+        try await m.hub.execute(.setStartPin(pin: "2468", current: nil), by: "Design")
+        #expect(await until { await m.agent.library.config().needsStartPin })
+
+        // Refused without it or with a wrong one, resuming included, from either Mac.
+        await #expect(throws: MachineError("Enter the PIN to start a job")) { try await m.hub.execute(.start(fileId: item.id, group: nil, fromLine: nil), by: "Design") }
+        await #expect(throws: MachineError("Enter the PIN to start a job")) { try await m.agent.execute(.start(fileId: item.id, group: nil, fromLine: 2), by: "Garage") }
+        await #expect(throws: MachineError("That's not the PIN")) { try await m.hub.execute(.start(fileId: item.id, group: nil, fromLine: nil, pin: "1111"), by: "Design") }
+        #expect(await m.agent.state().job.status == .idle)
+
+        // It can't be changed or removed without it, nor by an ordinary settings save.
+        await #expect(throws: MachineError.self) { try await m.agent.execute(.setStartPin(pin: nil, current: nil), by: "Garage") }
+        try await m.agent.execute(.saveConfig(config: MachineConfigPatch(safeZ: 7, startPin: "")), by: "Garage")
+        #expect(await m.agent.library.config().needsStartPin)
+
+        try await m.hub.execute(.start(fileId: item.id, group: nil, fromLine: nil, pin: "2468"), by: "Design")
+        #expect(await until(15000) { await m.agent.state().job.status == .done })
+        try await m.agent.execute(.setStartPin(pin: nil, current: "2468"), by: "Garage")
+        #expect(await until { await !m.hub.library.config().needsStartPin })
+    }
+
     @Test func scriptsOnThisMacCanSendCommands() async throws {
         let m = Macs()
         try await m.startHub(machine: fastSim)

@@ -130,7 +130,9 @@ KerfLine was already taken, so the apps are now a family under the
 - ✅ Very large files: checked with a 1M-line finishing pass (`SG_PERF=1 swift test -c release --filter LargeFileTests`).
   Parsing (1.8 s), library analysis and job start run off the main thread; drawing it takes 44 ms. The resume dialog
   worked out its plan on the main thread on every redraw (1 s deep in the file); it now does that in the background.
-- 💡 Stock box and simulated material removal, like SwarfPath's simulation.
+- ✅ **Stock view** (Stock, beside Toolpath in the 3D view): simulated material removal with playback, following the job
+  live. Stock and bit come from SwarfPath's header, else assumed (the bit can be set). Group files start from what the
+  earlier ones left; warns about rapids through uncut stock. About 0.5 s for a 1M-line file, off the main thread.
 
 ### Comfort and safety
 - ✅ Home X, Y or Z on its own (`$HX`… where the firmware has it, else back to the last full home's position).
@@ -144,8 +146,9 @@ KerfLine was already taken, so the apps are now a family under the
 - ✅ **Job history** (Tools ▸ History): what ran, when, how long, who started it, which Mac ran it, how it ended, and
   the line it stopped on. Recorded by the Mac with the machine and synced with the library (records are only added).
 - ✅ Warn when hub and agent versions differ (2.0's update banner).
-- 💡 Optional PIN for starting jobs, in case other people use the home network.
-- 💡 Webcam view of the machine in the UI.
+- ✅ **Start PIN** (Settings ▸ Start PIN, off by default): starting or resuming a job asks for it, checked by the Mac
+  with the machine.
+- 💡 Webcam view of the machine in the UI (waiting for a camera, Dec 2026).
 - 💡 Height-map probing and auto-levelling for engraving on uneven stock (discussed Dec 2026, not started). Probe a
   grid with `G38.2`, interpolate bilinearly, add the height to Z while streaming (split long moves into 2–3 mm
   pieces, turn arcs into lines) so SwarfPath's files stay untouched. Needs a 3D touch probe or a conductive surface;
