@@ -155,7 +155,7 @@ at the top level. Re-sending a file with the same name replaces it, and the old 
 | Area | What's there |
 |---|---|
 | Top bar | Hub, agent and machine status, who sent the last command, Home, Unlock, and big Hold / Stop buttons. Banners below it for alarms, settings checks, updates and conflicts |
-| Left | Position readout (work and machine), zero, go to zero and home per axis, zero XY / Z, an amber **Go to XY0** and a red **Go to XYZ0** (which asks first, saying where the file expects Z zero), the big green **Probe Z** button for the touch plate, jog pad with step and feed presets (arrow keys and Page Up / Down also jog) |
+| Left | Position readout (work and machine), zero, go to zero and home per axis, zero XY / Z, an amber **Go to XY0** and a red **Go to XYZ0** (which asks first, saying where the file expects Z zero), the big green **Probe** button for the touch plate or XYZ block, jog pad with step and feed presets (arrow keys and Page Up / Down also jog) |
 | Centre | 3D toolpath: remaining cuts in steel, finished cuts in gold, live tool position, work zero and machine envelope. Progress bar with %, line count, elapsed time and time left |
 | Right | Job controls (including running a file group in order, with a bit-change stop between files) and feed / spindle / rapid overrides, the file library, console with manual G-code entry, and macros |
 
@@ -164,16 +164,42 @@ it sends `$HZ`, `$HX` or `$HY`, and for X and Y it homes Z first so the bit goes
 kept. Stock GRBL 1.1 can't home one axis (and `$HX` there can leave it stuck in Home), so then SwarfGRBL never sends
 it: once the machine has been homed, **Home** moves that axis back to where the full home left it, Z first.
 
-## Probing Z and running file groups
+## Probing and running file groups
 
-**Probe Z** (under the position readout) sets work Z with a touch plate, as WorkBee Control did:
+**Probe** (under the position readout) sets work zero with a probe. **Settings ▸ Probe** chooses which one: the
+**Z touch plate** (Z only, as WorkBee Control did) or the **FoxAlien XYZ block** (Z, X, Y, X and Y, or all three).
 
-1. Measure the plate with calipers and enter its thickness in **Settings ▸ Touch plate**. Probing is
+With the touch plate:
+
+1. Measure the plate with calipers and enter its thickness in **Settings ▸ Probe**. Probing is
    refused until you do.
 2. Jog the bit within 25 mm of the plate (the search distance can be changed in Settings), put the plate on the stock
    under it and clip the lead to the bit. The dialog shows the probe input live, so you can test the circuit first.
 3. Press **Probe**. The bit touches down fast, lifts 2 mm and touches again slowly. Z0 is then set to the stock surface
    and the bit lifts clear. If nothing is touched, GRBL stops with ALARM 5 and nothing is changed.
+
+**The XYZ block** is a 50 mm aluminium block with a dot on top and 5 mm lips under two adjacent edges. It can be used
+two ways up, chosen in the dialog:
+
+- **Front side up, on a corner**: the lips hook over a corner of the stock, tight against both edges. It zeroes Z (the
+  top is about 15 mm above the stock) and X and/or Y (the outer faces are 5 mm outside the stock edges). Pick which of
+  the four corners in the dialog's plan view. The stock must be at least as thick as the lips are deep; front side up
+  it can't sit flat in the middle of the stock, because it would rest on its lips.
+- **Reverse side up**: the lips point up and the block lies flat anywhere on the stock (on paper if the stock is thin
+  metal). Z only; the face is about 10 mm above the stock.
+
+Put the bit over the dot and clip the magnet to the collet nut. For X or Y, type the bit's cutting diameter: it is
+asked for every time and never remembered, because the bit may have changed. Probing is refused without it. The
+cycle touches the top twice (fast, then slow), lifts, and for each axis moves out past that side face, comes down 4 mm
+below the top (a guarded move: touching anything on the way down stops the cycle), touches the side twice, backs off
+and returns over the dot. Only when every touch has succeeded are the probed axes set, all at once, so a cycle that
+fails part way changes nothing. The block is touched at no more than 80 mm/min (the manual's limit), and probing is
+refused while the spindle runs. Keep clamps at least 7 mm away from the block's faces.
+
+**Measure the block.** The defaults are the manual's figures (front 15 mm, reverse 10 mm, lip 5 mm) plus estimates for
+where the dot is (10 mm from each side face) and how deep the side touch goes (4 mm, on the bare aluminium above the
+black lips). Measure your block with calipers and enter the real values in **Settings ▸ XYZ block measurements**: an
+error in the thickness is an error in every cut depth, and an error in the lip width shifts the whole job.
 
 **Where Z zero goes.** A file made to be zeroed on the spoilboard cuts a stock thickness too deep if you zero on the
 material, and one made for the material top cuts in the air if you zero on the spoilboard. SwarfGRBL reads the
@@ -187,7 +213,7 @@ the same way in a comment near the top; one that doesn't shows **Z zero: not sta
 start dialog offers to run the rest of the group in order. After each file the spindle is turned off, Z rises to its
 home position (just under the top of travel; when not homed, only to safe Z above work zero, and never down) and the
 job waits in **Bit change**. A **Change the bit** dialog opens: once Z has stopped, fit the next bit and press **Bit
-changed: probe Z**. That opens Probe Z with jog buttons for bringing the bit down to the plate; after a good probe,
+changed: probe Z**. That opens the probe dialog (Z only, plate or block) with jog buttons for bringing the bit down to the plate; after a good probe,
 **OK** closes it, and **Start next** in the Job panel runs the next file (or **End group** stops there). **Later**
 closes the dialog and leaves the same steps in the Job panel. All
 the files are copied to the machine Mac before the first one starts, so a Wi-Fi dropout can't strand the group.

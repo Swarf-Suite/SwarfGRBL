@@ -38,6 +38,9 @@ public struct FakeGrblOptions: Sendable {
     /// Machine Z of the touch plate's top surface under the bit (the probe input closes when the
     /// bit reaches it). nil means no plate: probes find nothing.
     public var probeSurfaceZ: Double? = -60
+    /// A probe block (the XYZ block), in machine coordinates: the probe input closes when the bit touches its
+    /// top or sides. Checked as well as `probeSurfaceZ`.
+    public var probeBox: ProbeBox?
     /// Built with single-axis homing (`$HX`…, "H" in `[OPT:]`). Stock GRBL 1.1 isn't: `$HX` is error:3.
     public var singleAxisHoming = true
 
@@ -53,6 +56,48 @@ public struct FakeGrblOptions: Sendable {
         self.fourAxis = fourAxis
         self.bannerOnOpen = bannerOnOpen
         self.probeSurfaceZ = probeSurfaceZ
+    }
+}
+
+/// A block the simulated bit can touch: `minX…maxX`, `minY…maxY` (machine mm) up to `topZ`, touched by a bit of
+/// radius `bitRadius` (its centre stops a radius from the side faces).
+public struct ProbeBox: Sendable {
+    public var minX, maxX, minY, maxY, topZ: Double
+    public var bitRadius: Double
+    public init(minX: Double, maxX: Double, minY: Double, maxY: Double, topZ: Double, bitRadius: Double) {
+        self.minX = minX
+        self.maxX = maxX
+        self.minY = minY
+        self.maxY = maxY
+        self.topZ = topZ
+        self.bitRadius = bitRadius
+    }
+
+    /// The bit (its centre and tip at `p`) is touching the block.
+    func touches(_ p: Vec3) -> Bool {
+        let e = 1e-6
+        return p.x >= minX - bitRadius - e && p.x <= maxX + bitRadius + e && p.y >= minY - bitRadius - e
+            && p.y <= maxY + bitRadius + e && p.z <= topZ + e
+    }
+
+    /// Where along the move from `a` to `b` (0…1) the bit first touches the block, or nil.
+    func contact(_ a: Vec3, _ b: Vec3) -> Double? {
+        let lo = [minX - bitRadius, minY - bitRadius, -Double.infinity]
+        let hi = [maxX + bitRadius, maxY + bitRadius, topZ]
+        var t0 = 0.0, t1 = 1.0
+        for i in 0..<3 {
+            let d = b[i] - a[i]
+            if abs(d) < 1e-12 {
+                if a[i] < lo[i] || a[i] > hi[i] { return nil }
+                continue
+            }
+            var ta = (lo[i] - a[i]) / d, tb = (hi[i] - a[i]) / d
+            if ta > tb { swap(&ta, &tb) }
+            t0 = max(t0, ta)
+            t1 = min(t1, tb)
+            if t0 > t1 { return nil }
+        }
+        return t0
     }
 }
 
@@ -350,6 +395,7 @@ public final class FakeGrbl: Transport, @unchecked Sendable {
 
     /// The probe input: closed while the bit rests on the plate.
     private func probeTouching() -> Bool {
+        if let box = opts.probeBox, box.touches(_mpos) { return true }
         guard let surface = opts.probeSurfaceZ else { return false }
         return _mpos[2] <= surface + 1e-6
     }
@@ -618,9 +664,19 @@ public final class FakeGrbl: Transport, @unchecked Sendable {
         let target = first.to + _wco
         var end = target
         var contact = false
+        var k: Double?
+        var plane: Double?
         if towards, let surface = opts.probeSurfaceZ, start[2] > surface, target[2] <= surface {
-            let k = (start[2] - surface) / (start[2] - target[2])
-            end = Vec3(start[0] + (target[0] - start[0]) * k, start[1] + (target[1] - start[1]) * k, surface)
+            k = (start[2] - surface) / (start[2] - target[2])
+            plane = surface
+        }
+        if towards, let box = opts.probeBox, let t = box.contact(start, target), t < (k ?? .infinity) {
+            k = t
+            plane = nil
+        }
+        if let k {
+            end = start + (target - start) * k
+            if let plane { end[2] = plane }
             contact = true
         }
         planner.append(Block(points: [end], feed: first.feed, rapid: false, jog: false, probe: (contact, alarmOnMiss)))

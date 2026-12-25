@@ -36,11 +36,22 @@ public struct ProbeResult: Codable, Equatable, Sendable {
     public var t: Double
     /// Machine Z where the bit touched the plate.
     public var contactZ: Double?
-    public init(ok: Bool, message: String, t: Double, contactZ: Double? = nil) {
+    /// Machine X / Y of the bit's centre where it touched the block's side faces.
+    public var contactX: Double?
+    public var contactY: Double?
+    /// The axes the cycle zeroed (nil from before X/Y probing: Z).
+    public var axes: ProbeAxes?
+    public init(
+        ok: Bool, message: String, t: Double, contactZ: Double? = nil, contactX: Double? = nil, contactY: Double? = nil,
+        axes: ProbeAxes? = nil
+    ) {
         self.ok = ok
         self.message = message
         self.t = t
         self.contactZ = contactZ
+        self.contactX = contactX
+        self.contactY = contactY
+        self.axes = axes
     }
 }
 
@@ -73,9 +84,9 @@ public struct MachineState: Codable, Equatable, Sendable {
     /// Raw `[GC:...]` modal state.
     public var modal: String?
     public var settings: [String: String]?
-    /// A Z probe cycle is running.
+    /// A probe cycle is running.
     public var probing: Bool?
-    /// Result of the most recent Z probe.
+    /// Result of the most recent probe.
     public var lastProbe: ProbeResult?
 
     public init(simulated: Bool = false) { self.simulated = simulated }
@@ -235,13 +246,37 @@ public struct ProbeConfig: Codable, Equatable, Sendable {
     public var latchFeed: Double
     /// Lift above the plate when done, mm.
     public var retract: Double
+    /// Which probe is in use: the Z plate (saved setups from before the block) or the XYZ block.
+    public var device: ProbeDevice
+    /// The XYZ block's measurements.
+    public var block: ProbeBlock
 
-    public init(plateThickness: Double, maxTravel: Double, seekFeed: Double, latchFeed: Double, retract: Double) {
+    public init(
+        plateThickness: Double, maxTravel: Double, seekFeed: Double, latchFeed: Double, retract: Double,
+        device: ProbeDevice = .plate, block: ProbeBlock = .manual
+    ) {
         self.plateThickness = plateThickness
         self.maxTravel = maxTravel
         self.seekFeed = seekFeed
         self.latchFeed = latchFeed
         self.retract = retract
+        self.device = device
+        self.block = block
+    }
+
+    public static let defaults = ProbeConfig(plateThickness: 0, maxTravel: 25, seekFeed: 150, latchFeed: 25, retract: 5)
+
+    /// Fields missing from a saved setup (or one from an older version) take their defaults.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = ProbeConfig.defaults
+        plateThickness = try c.decodeIfPresent(Double.self, forKey: .plateThickness) ?? d.plateThickness
+        maxTravel = try c.decodeIfPresent(Double.self, forKey: .maxTravel) ?? d.maxTravel
+        seekFeed = try c.decodeIfPresent(Double.self, forKey: .seekFeed) ?? d.seekFeed
+        latchFeed = try c.decodeIfPresent(Double.self, forKey: .latchFeed) ?? d.latchFeed
+        retract = try c.decodeIfPresent(Double.self, forKey: .retract) ?? d.retract
+        device = try c.decodeIfPresent(ProbeDevice.self, forKey: .device) ?? d.device
+        block = try c.decodeIfPresent(ProbeBlock.self, forKey: .block) ?? d.block
     }
 }
 
@@ -266,7 +301,7 @@ public struct MachineConfig: Codable, Equatable, Sendable {
         jogFeedXY: 3000,
         jogFeedZ: 1000,
         rapidRate: 5000,
-        probe: ProbeConfig(plateThickness: 0, maxTravel: 25, seekFeed: 150, latchFeed: 25, retract: 5))
+        probe: .defaults)
 
     /// Apply the fields a `saveConfig` command sets.
     public mutating func apply(_ p: MachineConfigPatch) {
@@ -411,7 +446,10 @@ public enum Command: Equatable, Sendable {
     case start(fileId: String, group: Bool?, fromLine: Int?, spindleOff: Bool? = nil)
     case spindleStop
     case startNext
+    /// Probe Z with the configured device (the plate, or the block front side up). Kept for scripts and older peers.
     case probeZ
+    /// A probe cycle with the plate or the XYZ block: Z, X, Y or several.
+    case probe(request: ProbeRequest)
     case stop
     case override(kind: OverrideKind, action: OverrideAction)
     case refreshSettings
@@ -451,6 +489,7 @@ public enum Command: Equatable, Sendable {
         case .spindleStop: "spindleStop"
         case .startNext: "startNext"
         case .probeZ: "probeZ"
+        case .probe: "probe"
         case .stop: "stop"
         case .override: "override"
         case .refreshSettings: "refreshSettings"
@@ -476,13 +515,13 @@ public enum Command: Equatable, Sendable {
 
     /// Commands that move the machine.
     public var movesMachine: Bool {
-        ["start", "startNext", "jog", "home", "homeAxis", "goToZero", "mdi", "runMacro", "probeZ"].contains(type)
+        ["start", "startNext", "jog", "home", "homeAxis", "goToZero", "mdi", "runMacro", "probeZ", "probe"].contains(type)
     }
 }
 
 extension Command: Codable {
     private enum Key: String, CodingKey {
-        case type, port, x, y, z, feed, axes, axis, line, id, fileId, group, fromLine, spindleOff, kind, action, name, folder, path, to, macro, config, target
+        case type, port, x, y, z, feed, axes, axis, line, id, fileId, group, fromLine, spindleOff, kind, action, name, folder, path, to, macro, config, target, request
     }
 
     public init(from decoder: Decoder) throws {
@@ -516,6 +555,7 @@ extension Command: Codable {
         case "spindleStop": self = .spindleStop
         case "startNext": self = .startNext
         case "probeZ": self = .probeZ
+        case "probe": self = .probe(request: try c.decode(ProbeRequest.self, forKey: .request))
         case "stop": self = .stop
         case "override":
             self = .override(kind: try c.decode(OverrideKind.self, forKey: .kind), action: try c.decode(OverrideAction.self, forKey: .action))
@@ -572,6 +612,7 @@ extension Command: Codable {
         case .saveMacro(let macro): try c.encode(macro, forKey: .macro)
         case .saveConfig(let config): try c.encode(config, forKey: .config)
         case .update(let target): try c.encode(target, forKey: .target)
+        case .probe(let request): try c.encode(request, forKey: .request)
         case .disconnect, .home, .unlock, .reset, .hold, .resume, .jogCancel, .spindleStop, .startNext, .probeZ, .stop, .pauseLift,
             .refreshSettings, .clearJob:
             break

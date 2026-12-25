@@ -948,7 +948,10 @@ public actor MachineSession {
             emit(.job(job))
         case .probeZ:
             try idle("probe")
-            try await probeZ(by: by)
+            try await probe(.z, by: by)
+        case let .probe(request):
+            try idle("probe")
+            try await probe(request, by: by)
         case .start, .startNext:
             throw MachineError("start must go through the library")
         default:
@@ -956,26 +959,59 @@ public actor MachineSession {
         }
     }
 
-    /// Set work Z from a touch plate: a fast touch, lift 2 mm, a slow touch, then set the contact
-    /// point to the plate thickness and lift clear. Uses G38.2, so GRBL raises ALARM:5 if nothing
-    /// is touched within the search distance.
-    private func probeZ(by: String?) async throws {
-        guard let p = config?.probe, p.plateThickness > 0 else { throw MachineError("Set the touch plate thickness in Settings first") }
+    /// A probe cycle with the Z plate or the XYZ block. Every touch is a fast touch, a 2 mm back-off and a slow
+    /// touch (G38.2, so GRBL raises ALARM:5 if nothing is touched within the search distance).
+    ///
+    /// - Z: down onto the plate or the block's top (the bit over the dot) and zero Z at the thickness.
+    /// - X / Y (block, front side up, hooked over `corner`): a Z touch finds the block's top, then for each axis
+    ///   the bit lifts, moves out past that side face, comes down beside it (G38.3, so touching anything on the
+    ///   way down stops the cycle rather than pushing the bit into the block) and touches the face sideways.
+    ///   The face is `xyOffset` outside the stock edge and the bit's centre a radius further out.
+    ///
+    /// The work offset is left alone until every touch has succeeded, and then all the probed axes are set
+    /// together, so a cycle that fails part way changes nothing.
+    private func probe(_ request: ProbeRequest, by: String?) async throws {
+        guard let p = config?.probe else { throw MachineError("Set up the probe in Settings first") }
+        if let why = request.refusal(p) { throw MachineError(why) }
         if machine.status != .idle { throw MachineError("The machine is busy (\(machine.status.rawValue))") }
         if machine.pins?.contains("P") == true {
             throw MachineError("The probe input is already closed. Check the plate is not touching the bit and the clip is not shorted")
         }
+        if let a = machine.accessories, a.contains("S") || a.contains("C") {
+            throw MachineError("The spindle is running. Stop it before probing")
+        }
+        let g = ProbeGeometry(request, p)
+        let block = p.device == .block
+        let axes = request.axes
+        let wco = machine.wco
+        let p0 = machine.wpos
+        // Check the side moves stay inside the travel before anything moves.
+        if let env = config?.envelope, machine.homed == true {
+            for axis in [Axis.X, .Y] where axis == .X ? axes.setsX : axes.setsY {
+                let m = g.sideStart(axis, from: p0) + wco
+                if let problem = travelProblem([m.x, m.y, nil], env) {
+                    throw MachineError("Probing \(axis.rawValue) would move the bit \(problem). Move the stock or probe another corner")
+                }
+            }
+        }
+
         machine.probing = true
         machineChanged()
-        log(.info, "Probing Z (plate \(jsNumber(p.plateThickness)) mm, searching \(jsNumber(p.maxTravel)) mm down)", by: by)
+        let what = block
+            ? "Probing \(axes.label) with the XYZ block (\(request.side == .front ? "front side up" : "reverse side up")"
+                + (axes.setsXY ? ", \(request.corner.label.lowercased()) corner, \(jsNumber(request.bitDiameter ?? 0)) mm bit" : "")
+                + ", \(jsNumber(g.thickness)) mm thick)"
+            : "Probing Z (plate \(jsNumber(p.plateThickness)) mm, searching \(jsNumber(p.maxTravel)) mm down)"
+        log(.info, what, by: by)
         func fail(_ message: String) -> MachineError {
             machine.probing = false
-            machine.lastProbe = ProbeResult(ok: false, message: message, t: nowMs())
+            machine.lastProbe = ProbeResult(ok: false, message: message, t: nowMs(), axes: axes)
             machineChanged()
             return MachineError(message)
         }
+        let zMiss = "No contact within \(jsNumber(p.maxTravel)) mm. Check the clip and plate, then unlock to continue"
         let startResets = resets
-        func step(_ text: String) async throws {
+        func step(_ text: String, miss: String = "") async throws {
             // A reset between steps (Reset pressed, or the board rebooted) ends the cycle: the next
             // step must not run on a machine that has just been reset.
             if resets != startResets || transport == nil { throw fail("Probing stopped: the controller reset") }
@@ -984,33 +1020,80 @@ public actor MachineSession {
             let r = await enqueue(QueuedLine(text: text, kind: .user, by: by, echo: true))
             if resets != startResets && lastAlarmCode == nil { throw fail("Probing stopped: the controller reset") }
             if r.ok { return }
-            if lastAlarmCode == 5 { throw fail("No contact within \(jsNumber(p.maxTravel)) mm. Check the clip and plate, then unlock to continue") }
+            if lastAlarmCode == 5 { throw fail(miss.isEmpty ? zMiss : miss) }
             if lastAlarmCode == 4 { throw fail("The probe input was already closed when probing started. Check the clip, then unlock") }
             throw fail("Probing stopped: \(r.error ?? "command failed")")
         }
-        func touch(_ text: String) async throws -> Vec3 {
+        /// A G38 move; the contact in work coordinates (of the offset at the start), or nil for a G38.3 miss.
+        func probeMove(_ text: String, miss: String = "") async throws -> Vec3? {
             lastPrb = nil
-            try await step(text)
-            guard let prb = lastPrb, prb.ok else { throw fail("The probe did not report a contact") }
-            return prb.pos
+            try await step(text, miss: miss)
+            guard let prb = lastPrb else { throw fail("The probe did not report a result") }
+            return prb.ok ? prb.pos - wco : nil
+        }
+        /// Fast touch, back off, slow touch along `axis` in direction `dir` (±1), from `from` up to `travel` mm.
+        func touch(_ axis: Axis, _ dir: Double, from: Double, travel: Double, miss: String = "") async throws -> Vec3 {
+            let a = axis.rawValue
+            guard let first = try await probeMove("G38.2\(a)\(fmt(from + dir * travel))F\(jsNumber(g.seekFeed.rounded()))", miss: miss) else {
+                throw fail("The probe did not report a contact")
+            }
+            let i = axis == .X ? 0 : axis == .Y ? 1 : 2
+            try await step("G0\(a)\(fmt(first[i] - dir * ProbeGeometry.backoff))")
+            let reach = first[i] + dir * ProbeGeometry.backoff
+            guard let second = try await probeMove("G38.2\(a)\(fmt(reach))F\(jsNumber(g.latchFeed.rounded()))", miss: miss) else {
+                throw fail("The probe did not report a contact")
+            }
+            return second
         }
 
-        let z0 = machine.wpos[2]
         try await step("G21G90")
-        let first = try await touch("G38.2Z\(fmt(z0 - p.maxTravel))F\(jsNumber(p.seekFeed.rounded()))")
-        let firstWorkZ = first[2] - machine.wco[2]
-        try await step("G0Z\(fmt(firstWorkZ + 2))")
-        let second = try await touch("G38.2Z\(fmt(firstWorkZ - 2))F\(jsNumber(p.latchFeed.rounded()))")
-        // The tool now rests on the plate: that height is the plate thickness above the stock.
-        try await step("G10L20P0Z\(fmt(p.plateThickness))")
-        try await step("G0Z\(fmt(p.plateThickness + p.retract))")
+        // Z: onto the top of the plate or block (needed for X/Y too, to know where the top is).
+        let top = try await touch(.Z, -1, from: p0.z, travel: p.maxTravel)
+        let liftZ = top.z + p.retract
+        try await step("G0Z\(fmt(liftZ))")
+        var contacts: [Axis: Double] = [.Z: top.z]
+        var machineContact: [Axis: Double] = [.Z: top.z + wco.z]
+
+        for axis in [Axis.X, .Y] where axis == .X ? axes.setsX : axes.setsY {
+            let a = axis.rawValue
+            let i = axis == .X ? 0 : 1
+            let s0 = g.sideStart(axis, from: p0)
+            let dir = g.sideDirection(axis)
+            try await step("G0X\(fmt(s0.x))Y\(fmt(s0.y))")
+            // Down beside the block, stopping if the bit touches anything on the way.
+            let sideZ = g.sideZ(top: top.z)
+            if try await probeMove("G38.3Z\(fmt(sideZ))F\(jsNumber(g.seekFeed.rounded()))") != nil {
+                try? await step("G0Z\(fmt(liftZ))")
+                throw fail("The bit touched something coming down beside the block for \(a). Check the corner setting, that the bit started over the dot, and the dot position in Settings")
+            }
+            let miss = "No contact with the block's \(a) face within \(jsNumber(g.sideTravel)) mm. Check the corner setting and the dot position in Settings, then unlock and lift the bit"
+            let c = try await touch(axis, dir, from: s0[i], travel: g.sideTravel, miss: miss)
+            contacts[axis] = c[i]
+            machineContact[axis] = c[i] + wco[i]
+            // Away from the face, up, and back over the dot.
+            try await step("G0\(a)\(fmt(c[i] - dir * ProbeGeometry.backoff))")
+            try await step("G0Z\(fmt(liftZ))")
+            try await step("G0X\(fmt(p0.x))Y\(fmt(p0.y))")
+        }
+
         try await step("G4P0.01") // a dwell is answered only once motion has stopped
         await waitForIdle()
         if resets != startResets { throw fail("Probing stopped: the controller reset") }
-        let message = "Z zeroed on the stock surface (plate \(jsNumber(p.plateThickness)) mm). Remove the plate and clip"
+        let end = Vec3(p0.x, p0.y, liftZ)
+        if let zero = g.zeroCommand(contacts: contacts, end: end) { try await step(zero) }
+
+        var parts: [String] = []
+        if axes.setsZ { parts.append("Z zeroed on the stock surface (\(block ? "block" : "plate") \(jsNumber(g.thickness)) mm)") }
+        if axes.setsXY {
+            let which = axes.setsX && axes.setsY ? "X and Y" : axes.setsX ? "X" : "Y"
+            parts.append("\(which) zeroed on the \(request.corner.label.lowercased()) corner (\(jsNumber(request.bitDiameter ?? 0)) mm bit)")
+        }
+        let message = parts.joined(separator: ". ") + ". Remove the \(block ? "block" : "plate") and clip"
         log(.info, message, by: by)
         machine.probing = false
-        machine.lastProbe = ProbeResult(ok: true, message: message, t: nowMs(), contactZ: second[2])
+        machine.lastProbe = ProbeResult(
+            ok: true, message: message, t: nowMs(), contactZ: machineContact[.Z], contactX: machineContact[.X],
+            contactY: machineContact[.Y], axes: axes)
         machineChanged()
     }
 

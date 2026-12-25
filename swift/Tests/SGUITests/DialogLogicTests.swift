@@ -58,6 +58,17 @@ import Testing
         #expect(state { $0.job.status = .running }.probeBlocked == "A job is running")
     }
 
+    @Test func probeBlockedForTheBlock() {
+        let block = state { $0.config.probe.device = .block; $0.config.probe.plateThickness = 0 }
+        #expect(block.probeBlocked == nil) // Z needs no plate thickness with the block
+        #expect(block.probeBlocked(ProbeRequest(axes: .xyz))?.contains("bit diameter") == true)
+        #expect(block.probeBlocked(ProbeRequest(axes: .xyz, bitDiameter: 6)) == nil)
+        #expect(block.probeBlocked(ProbeRequest(axes: .x, side: .reverse, bitDiameter: 6))?.contains("only zeroes Z") == true)
+        #expect(state().probeBlocked(ProbeRequest(axes: .xy, bitDiameter: 6))?.contains("only zeroes Z") == true)
+        let notConnected = state { $0.config.probe.device = .block; $0.machine.connection = .disconnected }
+        #expect(notConnected.probeBlocked(ProbeRequest(axes: .xyz)) == "The machine is not connected")
+    }
+
     @Test func notIdleReasons() {
         #expect(state().notIdleReason == nil)
         #expect(state { $0.machine.status = .alarm }.notIdleReason == "Home or unlock the machine first")

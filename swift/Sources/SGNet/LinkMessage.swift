@@ -16,8 +16,8 @@ import SGCore
 import SGLibrary
 import SGMachine
 
-/// 3: pairing (hello's nonce and auth).
-public let linkProtocolVersion = 3
+/// 3: pairing (hello's nonce and auth). 4: the `probe` command (X/Y/Z with the XYZ block).
+public let linkProtocolVersion = 4
 
 public enum Role: String, Codable, Sendable {
     case hub, agent

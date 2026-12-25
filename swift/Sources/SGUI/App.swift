@@ -384,7 +384,7 @@ struct AppCommands: Commands {
             Button("Home") { model.send(.home) }.keyboardShortcut("h", modifiers: [.command, .option])
                 .disabled(!ready || s?.jobActive == true)
             Button("Unlock") { model.send(.unlock) }.disabled(!ready || s?.machine.status != .alarm)
-            Button("Probe Z…") { model.openProbe() }.keyboardShortcut("p", modifiers: [.command, .option])
+            Button("Probe…") { model.openProbe() }.keyboardShortcut("p", modifiers: [.command, .option])
                 .disabled(!ready || s?.jobActive == true)
             Button("Surfacing…") { model.dialog = .surfacing }.disabled(s == nil)
             Divider()

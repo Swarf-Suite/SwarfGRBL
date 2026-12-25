@@ -59,10 +59,10 @@ struct DroPanel: View {
                     Text(xyz0Warning)
                 }
                 Button { model.openProbe() } label: {
-                    Text("↧  Probe Z…").font(.system(size: 16, weight: .bold)).frame(maxWidth: .infinity)
+                    Text("↧  Probe…").font(.system(size: 16, weight: .bold)).frame(maxWidth: .infinity)
                 }
                 .gccButton(.go, .large).wide().padding(.top, 4)
-                .disabled(!s.machineReady || s.jobActive).help("Set Z zero with the touch plate")
+                .disabled(!s.machineReady || s.jobActive).help(s.config.probe.device == .block ? "Set X, Y and Z zero with the XYZ block" : "Set Z zero with the touch plate")
                 HStack {
                     Text("Feed \(Int(s.machine.feed))").monospaced()
                     Spacer()

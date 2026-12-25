@@ -40,15 +40,21 @@ public func parseJogSteps(_ text: String) -> [Double] {
 }
 
 extension AppState {
-    /// Why Probe Z can't run now (nil: it can).
-    public var probeBlocked: String? {
+    /// Why Probe Z (the plate, or the block front side up) can't run now (nil: it can).
+    public var probeBlocked: String? { probeBlocked(.z) }
+
+    /// Why this probe can't run now (nil: it can): the machine's state, then the settings and the request
+    /// (the bit diameter for X or Y, the side of the block).
+    public func probeBlocked(_ request: ProbeRequest) -> String? {
         let m = machine
         if !machineReady { return "The machine is not connected" }
-        if config.probe.plateThickness <= 0 { return "Measure the touch plate and enter its thickness in Settings first" }
+        if let why = request.refusal(config.probe) { return why }
         if m.status == .alarm { return "Unlock the machine first" }
         if jobActive { return "A job is running" }
         if m.status != .idle { return "The machine is \(m.status.rawValue)" }
-        if probeTouching { return "The probe input is closed. Move the plate away from the bit" }
+        if probeTouching {
+            return "The probe input is closed. Move the \(config.probe.device == .block ? "block" : "plate") away from the bit"
+        }
         return nil
     }
 

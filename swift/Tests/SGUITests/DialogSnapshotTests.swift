@@ -88,6 +88,15 @@ import Testing
         try render("startup", StartupCheck(s: m.state!).frame(width: 900), m)
     }
 
+    /// The probe dialog and settings with the FoxAlien XYZ block.
+    @Test func probeBlock() async throws {
+        let m = model()
+        m.state?.config.probe.device = .block
+        try render("probe-block", ProbeDialog(), m)
+        try render("probe-block-toolchange", ProbeDialog(toolChange: true), m)
+        try render("settings-block", SettingsView(), m)
+    }
+
     /// This Mac's role, with the pairing code on each side.
     @Test func setup() async throws {
         let m = model()

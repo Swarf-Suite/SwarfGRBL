@@ -16,7 +16,7 @@ struct SettingsView: View {
     @State private var jogZ = 0.0
     @State private var rapid = 0.0
     @State private var steps = ""
-    @State private var probe = ProbeConfig(plateThickness: 0, maxTravel: 25, seekFeed: 100, latchFeed: 25, retract: 5)
+    @State private var probe = ProbeConfig.defaults
 
     var body: some View {
         if let s = model.state { content(s).onAppear { load(s.config) } }
@@ -69,10 +69,19 @@ struct SettingsView: View {
                     Field(label: "Jog steps (mm)") { TextField("", text: $steps).font(.mono).gccField() }.gridCellColumns(2)
                 }
             }
-            section("Touch plate (Probe Z)") {
+            section("Probe") {
+                Picker("Probe", selection: $probe.device) {
+                    Text("Z touch plate").tag(ProbeDevice.plate)
+                    Text("FoxAlien XYZ block").tag(ProbeDevice.block)
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 320)
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                     GridRow {
-                        Field(label: "Plate thickness", unit: "mm") { NumberField(value: $probe.plateThickness, placeholder: "measure it", zeroEmpty: true) }
+                        if probe.device == .plate {
+                            Field(label: "Plate thickness", unit: "mm") { NumberField(value: $probe.plateThickness, placeholder: "measure it", zeroEmpty: true) }
+                        } else {
+                            Color.clear.frame(height: 1)
+                        }
                         Field(label: "Search distance", unit: "mm") { NumberField(value: $probe.maxTravel) }
                         Field(label: "Lift after", unit: "mm") { NumberField(value: $probe.retract) }
                     }
@@ -81,7 +90,32 @@ struct SettingsView: View {
                         Field(label: "Slow touch", unit: "mm/min") { NumberField(value: $probe.latchFeed) }
                     }
                 }
-                Muted("Measure the plate with calipers. Z zero ends up exactly this far below where the bit touches, so an error here is an error in every cut depth.")
+                if probe.device == .plate {
+                    Muted("Measure the plate with calipers. Z zero ends up exactly this far below where the bit touches, so an error here is an error in every cut depth.")
+                } else {
+                    Muted("The block is touched at no more than 80 mm/min, the manual's limit, whatever the fast touch is set to.")
+                }
+            }
+            if probe.device == .block {
+                section("XYZ block measurements") {
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                        GridRow {
+                            Field(label: "Thickness, front side up", unit: "mm") { NumberField(value: $probe.block.frontThickness) }
+                            Field(label: "Thickness, reverse side up", unit: "mm") { NumberField(value: $probe.block.reverseThickness) }
+                            Field(label: "Lip width (XY offset)", unit: "mm") { NumberField(value: $probe.block.xyOffset) }
+                        }
+                        GridRow {
+                            Field(label: "Dot to X side face", unit: "mm") { NumberField(value: $probe.block.dotX) }
+                            Field(label: "Dot to Y side face", unit: "mm") { NumberField(value: $probe.block.dotY) }
+                            Field(label: "Side touch depth", unit: "mm") { NumberField(value: $probe.block.sideDepth) }
+                        }
+                    }
+                    Muted("Front side up: the top (with the dot) down to the faces that rest on the stock. Reverse side up: the face the bit touches down to the face on the stock. Lip width: an outer side face to the inside of the lip, where the stock edge sits. Dot to side face: the dot's centre to the outer face on that side of the lipped corner. Side touch depth: how far below the top the bit touches the sides; keep it on bare aluminium, above the black lips.")
+                    if let why = probe.block.problem { Note(.danger, why) }
+                } accessory: {
+                    Button("Manual's values") { probe.block = .manual }.gccButton(.ghost, .small)
+                        .help("Front 15, reverse 10, lip 5 (from the manual); dot 10, 10 and side depth 4 (estimates): measure your block")
+                }
             }
             if let st = m.settings, !st.isEmpty {
                 section("GRBL settings ($$)") {

@@ -106,7 +106,13 @@ KerfLine was already taken, so the apps are now a family under the
   lines GRBL has queued), weighted by each line's estimated time and how far along it the tool is.
 - ✅ **Z probe with a touch plate** (`G38.2`): a fast touch then a slow one, with plate thickness in Settings.
 - ✅ **Run a job group in order**, stopping for a bit change and a Z re-probe between files.
-- ⬜ Probe X/Y corners with the touch plate (corner-finding), as WorkBee's XYZ probe block does.
+- ✅ **Probe X/Y/Z with the FoxAlien XYZ block** (simulator-tested): front side up on any of the four stock corners
+  (Z, X, Y, X and Y, or all three) or reverse side up (Z only); the bit diameter is asked for every time X or Y is
+  zeroed; offsets are set only when every touch succeeds. The Z plate is still an option in Settings.
+  - ⬜ Measure the block (front and reverse thickness, lip width, dot to each side face, side touch depth) and enter
+    the values in Settings ▸ XYZ block measurements.
+  - ⬜ Check on the machine: the side touches land on bare aluminium (the black anodising may not conduct), each corner
+    zeroes where expected (cut a shallow mark at X0 Y0 and measure), and Z matches the plate within 0.05 mm.
 - ⬜ Remember the probe result per group, and warn on Start next if Z wasn't re-probed after the bit change.
 - ⬜ **Continuous jog:** hold a button or key to jog, release to stop (`$J=` plus jog cancel).
 - ✅ **Resume from line N** after a stop, with a safe preamble (modes, safe Z, XY, spindle on and spin-up, then down). Defaults to the line the cutter was on. Spindle stop/start while held. **Pause** stops at the current line and raises Z to the top (GRBL can't move in a feed hold, and the FoxAlien's firmware has no parking); Resume carries on from that line.
