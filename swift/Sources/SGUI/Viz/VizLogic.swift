@@ -101,3 +101,6 @@ extension Bounds {
     /// Shifted by `-offset`: machine coordinates into work coordinates.
     public func shifted(by offset: Vec3) -> Bounds { Bounds(min: min - offset, max: max - offset) }
 }
+
+/// Following the cutter: hide what's wholly below its depth, with a little slack so the pass it's on stays.
+func followFloor(toolZ: Double) -> Double { toolZ - 0.05 }

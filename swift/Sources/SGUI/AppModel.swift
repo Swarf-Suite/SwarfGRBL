@@ -120,7 +120,32 @@ public final class AppModel {
 
     private func applyKeepAwake(_ s: AppState) {
         keepAwake.set(s.link.machineOn == name && s.machine.connection != .disconnected)
-        keepAwake.setScreen(keepScreenOn && s.machineBusy)
+        keepAwake.setScreen((keepScreenOn && s.machineBusy) || garage)
+    }
+
+    /// Garage mode (this Mac's choice, remembered): big buttons, full screen, and the screen kept on while it's open.
+    public var garage: Bool = UserDefaults.standard.bool(forKey: AppModel.garageKey) {
+        didSet {
+            guard garage != oldValue else { return }
+            UserDefaults.standard.set(garage, forKey: AppModel.garageKey)
+            if let state { applyKeepAwake(state) } else { keepAwake.setScreen(garage) }
+            fullScreen(garage)
+        }
+    }
+    static let garageKey = "swarfgrbl.garage"
+    /// Garage mode made the window full screen, so leaving it should undo that (and not otherwise).
+    private var garageWentFullScreen = false
+
+    func fullScreen(_ on: Bool) {
+        guard let w = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return }
+        let isFull = w.styleMask.contains(.fullScreen)
+        if on, !isFull {
+            garageWentFullScreen = true
+            w.toggleFullScreen(nil)
+        } else if !on, isFull, garageWentFullScreen {
+            garageWentFullScreen = false
+            w.toggleFullScreen(nil)
+        }
     }
 
     public init(build: BuildInfo = .current) {

@@ -86,6 +86,10 @@ struct Visualizer: View {
     @Environment(AppModel.self) private var model
     let s: AppState
     @State private var viz = VizController()
+    /// Program below this work Z is hidden (nil: show it all).
+    @State private var floorZ: Double?
+    /// During a job, hide what's below the cutter's depth (the passes it hasn't reached).
+    @AppStorage("swarfgrbl.vizFollowDepth") private var followDepth = false
 
     var body: some View {
         let job = s.job
@@ -125,7 +129,16 @@ struct Visualizer: View {
         .onChange(of: progressKey(showingJob), initial: true) { updateProgress(showingJob) }
         .onChange(of: viz.program?.sha) { updateProgress(showingJob) }
         .onChange(of: connected ? s.machine.wpos : nil, initial: true) { _, p in viz.renderer?.setTool(p) }
+        .onChange(of: viz.program?.sha) { floorZ = nil }
+        .onChange(of: effectiveFloor(showingJob, connected), initial: true) { _, z in viz.renderer?.setFloor(z) }
         .onChange(of: connected ? env.shifted(by: wco) : nil, initial: true) { _, b in viz.setEnvelope(b) }
+    }
+
+    private func effectiveFloor(_ showingJob: Bool, _ connected: Bool) -> Double? {
+        if followDepth, showingJob, connected, [.running, .paused, .stopped].contains(s.job.status) {
+            return followFloor(toolZ: s.machine.wpos.z)
+        }
+        return floorZ
     }
 
     private func progressKey(_ showingJob: Bool) -> [Int] {
@@ -165,10 +178,15 @@ struct Visualizer: View {
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color.slate.opacity(0.8)))
                 }
                 Spacer()
-                HStack(spacing: 4) {
-                    ForEach(ViewName.allCases, id: \.self) { v in
-                        Button(v.rawValue.capitalized) { viz.pick(v) }
-                            .gccButton(viz.view == v ? .normal : .ghost, .small, active: viz.view == v)
+                VStack(alignment: .trailing, spacing: 6) {
+                    HStack(spacing: 4) {
+                        ForEach(ViewName.allCases, id: \.self) { v in
+                            Button(v.rawValue.capitalized) { viz.pick(v) }
+                                .gccButton(viz.view == v ? .normal : .ghost, .small, active: viz.view == v)
+                        }
+                    }
+                    if let b = viz.program?.analysis.bounds, b.max.z - b.min.z > 0.01 {
+                        DepthControl(bottom: b.min.z, top: b.max.z, floorZ: $floorZ, follow: $followDepth, showingJob: showingJob)
                     }
                 }
             }
@@ -194,6 +212,32 @@ struct Visualizer: View {
             .font(.system(size: 11)).foregroundStyle(Color.steel)
         }
         .padding(10)
+    }
+}
+
+/// Hide the toolpath below a depth, to see one layer at a time (or, during a job, follow the cutter down).
+private struct DepthControl: View {
+    let bottom: Double
+    let top: Double
+    @Binding var floorZ: Double?
+    @Binding var follow: Bool
+    let showingJob: Bool
+
+    var body: some View {
+        let following = follow && showingJob
+        HStack(spacing: 8) {
+            Text("Show down to").foregroundStyle(Color.steel)
+            Slider(value: Binding(get: { floorZ ?? bottom }, set: { floorZ = $0 <= bottom + 0.001 ? nil : $0 }), in: bottom...top)
+                .frame(width: 120).controlSize(.mini).disabled(following)
+            Text(following ? "cutter" : floorZ.map { "Z \(fixed($0, 2))" } ?? "all")
+                .font(.system(size: 11, design: .monospaced)).foregroundStyle(floorZ == nil && !following ? Color.steel : .gold)
+                .frame(width: 66, alignment: .leading)
+            Toggle("Follow cutter", isOn: $follow).toggleStyle(.checkbox).controlSize(.small)
+                .help("During a job, hide the passes below the cutter's depth so the layer being cut is clear")
+        }
+        .font(.system(size: 11))
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.slate.opacity(0.8)))
     }
 }
 

@@ -50,20 +50,27 @@ enum ButtonKind {
     case normal, primary, outlineGold, warn, danger, ghost, go, amber, red
 }
 
+extension EnvironmentValues {
+    /// Garage mode: bigger buttons and numbers, for using at the machine (gloves, a touch screen, across the room).
+    @Entry var garage = false
+}
+
 struct SGButtonStyle: ButtonStyle {
     var kind: ButtonKind = .normal
     var size: ControlSize = .regular
     var active = false
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.garage) private var garage
 
     func makeBody(configuration: Configuration) -> some View {
         let (fill, stroke, text) = colors
+        let k = garage ? 1.45 : 1.0
         configuration.label
-            .font(size == .large ? .system(size: 14, weight: .semibold) : size == .small ? .system(size: 11.5) : .system(size: 13, weight: .medium))
+            .font(size == .large ? .system(size: 14 * k, weight: .semibold) : size == .small ? .system(size: 11.5 * k) : .system(size: 13 * k, weight: .medium))
             .lineLimit(1)
-            .padding(.horizontal, size == .small ? 8 : 12)
-            .padding(.vertical, size == .large ? 10 : size == .small ? 4 : 7)
-            .frame(minWidth: size == .small ? 0 : 36)
+            .padding(.horizontal, (size == .small ? 8 : 12) * k)
+            .padding(.vertical, (size == .large ? 10 : size == .small ? 4 : 7) * (garage ? 1.9 : 1))
+            .frame(minWidth: size == .small ? (garage ? 44 : 0) : 36 * k, minHeight: garage ? 44 : nil)
             .foregroundStyle(text)
             .background(RoundedRectangle(cornerRadius: 6).fill(fill.opacity(configuration.isPressed ? 0.75 : 1)))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(stroke, lineWidth: 1))

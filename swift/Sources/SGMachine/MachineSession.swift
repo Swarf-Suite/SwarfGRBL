@@ -74,6 +74,12 @@ public actor MachineSession {
     private var inflight: [QueuedLine] = []
     private var inflightBytes = 0
     private var rxSize = 128
+    /// The firmware reports `Ln:` (built with line numbers: "N" in `[OPT:]`).
+    private var firmwareLineNumbers = false
+    /// This job's lines carry `N` numbers (stream index + 1), so `Ln:` gives the exact line running.
+    private var jobNumbered = false
+    /// The last `Ln:` reported, if any.
+    private var lastLn: Int?
     private var jobLines: [StreamLine] = []
     /// Job lines (preamble included) GRBL has acknowledged in this run.
     private var jobAcked = 0
@@ -308,6 +314,7 @@ public actor MachineSession {
                 if parts.count > 2, let rx = Int(parts[2]), rx > 0 { rxSize = rx }
                 if let codes = parts.first {
                     machine.homeAxes = codes.contains("H")
+                    firmwareLineNumbers = codes.contains("N")
                     machineChanged()
                 }
             }
@@ -321,11 +328,25 @@ public actor MachineSession {
         if inflight.first.map({ $0.echo }) ?? true { log(.in, line) }
     }
 
+    /// `$C` sent to end a check: the banner that follows is expected.
+    private var leavingCheck = false
+
     private func onWelcome(_ line: String) {
         welcomeTask?.cancel()
         resets += 1
         let wasConnecting = machine.connection == .connecting
         log(.in, line)
+        if leavingCheck {
+            // Leaving check mode resets GRBL: nothing moved, so the position (and homing) still hold.
+            leavingCheck = false
+            flushBuffers("Left check mode")
+            log(.info, "Left check mode")
+            machine.connection = .connected
+            machineChanged()
+            realtime(RT.status)
+            reportCheck()
+            return
+        }
         // A banner means the controller reset: everything in flight is gone.
         flushBuffers("Controller reset")
         if job.status == .stopping {
@@ -389,6 +410,7 @@ public actor MachineSession {
             lastSettingsAsk = nowMs()
             Task { self.queryState() }
         }
+        lastLn = s.lineNumber
         if let buf = s.buffer {
             machine.buffer = buf
             lastBuf = buf
@@ -443,7 +465,20 @@ public actor MachineSession {
             if let errorText {
                 let at = preamble ? "Set-up move" : "Line \((item.source ?? 0) + 1)"
                 log(.error, "\(at) \"\(item.text)\" → \(errorText)")
-                pauseOnError("\(at) (\(item.text)) → \(errorText)")
+                if job.checkErrors != nil, !preamble {
+                    // A check collects GRBL's errors and carries on, so one run finds them all.
+                    job.checkErrors?.append(CheckError(line: item.source ?? 0, text: item.text, message: errorText))
+                } else {
+                    pauseOnError("\(at) (\(item.text)) → \(errorText)")
+                }
+            }
+            // A check moves nothing, so it's done once GRBL has answered every line (it stays in Check, not Idle).
+            if job.checkErrors != nil, job.status == .running, jobCursor >= jobLines.count,
+               !inflight.contains(where: { $0.kind == .job }) {
+                item.resolve?(AckResult(ok: ok, error: errorText))
+                finishCheck()
+                pump()
+                return
             }
             scheduleJobEmit()
         } else {
@@ -549,13 +584,19 @@ public actor MachineSession {
         public var estSeconds: Double?
         public var group: JobGroup?
         public var fromLine: Int?
-        public init(fileId: String, fileName: String, by: String? = nil, estSeconds: Double? = nil, group: JobGroup? = nil, fromLine: Int? = nil) {
+        /// A test run. The text is already rewritten for a depth limit or air cut; check mode streams it under `$C`.
+        public var mode: RunMode?
+        public init(
+            fileId: String, fileName: String, by: String? = nil, estSeconds: Double? = nil, group: JobGroup? = nil, fromLine: Int? = nil,
+            mode: RunMode? = nil
+        ) {
             self.fileId = fileId
             self.fileName = fileName
             self.by = by
             self.estSeconds = estSeconds
             self.group = group
             self.fromLine = fromLine
+            self.mode = mode
         }
     }
 
@@ -566,14 +607,27 @@ public actor MachineSession {
         // Never lower the cutter before it's over the work: lift first, then X, then Y (see planStart/planResume).
         let approach = ResumeOptions(machine: machine, config: config ?? .defaults)
         var preamble: [String]
-        if from > 0 {
+        let checking = meta.mode?.isCheck == true
+        if checking {
+            // GRBL parses every line and moves nothing; the set-up moves aren't needed.
+            if from > 0 { throw MachineError("A check runs the whole file") }
+            if machine.status != .idle { throw MachineError("GRBL must be idle to start a check (it's \(machine.status.rawValue))") }
+            preamble = ["$C"]
+        } else if from > 0 {
             let plan = try planResume(text, from, approach)
             preamble = plan.preamble
             for w in plan.state.warnings { log(.info, "Resume: \(w)", by: meta.by) }
         } else {
             preamble = planStart(text, approach)
         }
-        jobLines = preamble.map { StreamLine(text: $0, source: -1) } + lines[from...]
+        // With line numbers built in, number each line by its place in the file so `Ln:` says exactly where the cutter is.
+        jobNumbered = firmwareLineNumbers && lines.count <= maxLineNumber
+        lastLn = nil
+        if jobNumbered { log(.info, "Line numbers on: GRBL reports the exact line it's cutting", by: meta.by) }
+        let body = jobNumbered
+            ? lines[from...].enumerated().map { StreamLine(text: numberedLine($1.text, from + $0 + 1), source: $1.source) }
+            : Array(lines[from...])
+        jobLines = preamble.map { StreamLine(text: $0, source: -1) } + body
         // From where the tool is now, so the first moves out to the work get their time too.
         let model = progressModel(text, options: InterpreterOptions(rapidRate: config?.rapidRate ?? 5000), from: from == 0 ? machine.wpos : nil)
         progress = model
@@ -596,6 +650,8 @@ public actor MachineSession {
         j.startSeconds = startSeconds
         j.startedAt = nowMs()
         j.startedBy = meta.by
+        j.mode = meta.mode
+        if checking { j.checkErrors = [] }
         if let est = meta.estSeconds, est > 0 { j.estSeconds = est * Double(lines.count - from) / Double(lines.count) }
         if var g = meta.group, g.files.indices.contains(g.index) {
             // Remember the Z this file runs with, and whether it was probed. A file with the same bit as the one
@@ -628,6 +684,7 @@ public actor MachineSession {
     /// line, which only moves the answer earlier (re-cutting, never skipping).
     private func currentLine() -> Int? {
         guard !jobLines.isEmpty, job.fileId != nil else { return nil }
+        if let exact = exactLine() { return exact }
         let used = lastBuf.map { max(0, maxPlannerFree - $0.planner) } ?? 0
         // Pair the planner count with the acknowledgements it was reported against. The cutter
         // may have moved on since, which only makes the answer earlier (safe).
@@ -641,6 +698,17 @@ public actor MachineSession {
         return min(line, job.totalLines - 1)
     }
 
+    /// The line GRBL says it's running (`Ln:`), when this job is numbered and the report has one for this job.
+    private func exactLine() -> Int? {
+        guard jobNumbered, let ln = lastLn, ln >= 1 else { return nil }
+        let first = job.firstLine ?? 0
+        let line = ln - 1
+        // Lines that haven't been sent yet can't be running: an older number is from before this job.
+        let sent = first + max(0, jobCursor - jobPreamble)
+        guard line >= first, line < min(sent, job.totalLines) else { return nil }
+        return line
+    }
+
     /// Where the machine has got to: the line it's executing and the estimated time done.
     private func trackProgress(_ wpos: Vec3) {
         guard let lowest = currentLine(), let progress else { return }
@@ -649,7 +717,7 @@ public actor MachineSession {
         // Counting queued moves can land early (GRBL skips moves to where the tool already is, and
         // splits arcs into many moves), so go forward to the line whose path the tool is on.
         let highest = (job.firstLine ?? 0) + jobAckedAtStatus - jobPreamble - 1
-        let line = settingUp ? lowest : max(lowest, lineAtPosition(progress, lowest, highest, wpos))
+        let line = exactLine() ?? (settingUp ? lowest : max(lowest, lineAtPosition(progress, lowest, highest, wpos)))
         let done = max(job.startSeconds ?? 0, secondsDone(progress, line, settingUp ? nil : wpos))
         if line == job.cuttingLine && abs(done - (job.doneSeconds ?? 0)) < 0.5 { return }
         job.cuttingLine = line
@@ -665,6 +733,34 @@ public actor MachineSession {
         job.error = message
         emit(.job(job))
         emit(.toast(Toast(.error, "Job paused: \(message)")))
+    }
+
+    /// Leave check mode. GRBL resets itself and prints its banner (the position is kept); the job stays running
+    /// until then, so nothing else is started into the reset.
+    private func finishCheck() {
+        guard !leavingCheck else { return }
+        leavingCheck = true
+        `internal`("$C")
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if self.leavingCheck {
+                self.leavingCheck = false
+                self.reportCheck()
+            }
+        }
+    }
+
+    private func reportCheck() {
+        guard job.status == .running, job.checkErrors != nil else { return }
+        let errors = job.checkErrors ?? []
+        finishJob(.done)
+        let name = job.fileName ?? ""
+        if errors.isEmpty {
+            log(.info, "Check passed: GRBL accepted every line of \(name)")
+        } else {
+            log(.error, "Check found \(errors.count) line\(errors.count == 1 ? "" : "s") GRBL refuses in \(name)")
+            emit(.toast(Toast(.error, "Check: \(errors.count) line\(errors.count == 1 ? "" : "s") GRBL refuses")))
+        }
     }
 
     private func failJob(_ message: String) {
@@ -971,6 +1067,14 @@ public actor MachineSession {
         case .refreshSettings:
             try idle("read settings")
             queryState()
+        case let .setSetting(key, value):
+            try idle("change settings")
+            if machine.status != .idle && machine.status != .alarm { throw MachineError("GRBL must be idle to change settings") }
+            if let p = settingValueProblem(key, value) { throw MachineError(p) }
+            let v = value.trimmingCharacters(in: .whitespaces)
+            defer { queryState() }
+            let r = await user("$\(key)=\(v)", by: by)
+            if !r.ok { throw MachineError("GRBL refused $\(key)=\(v): \(r.error ?? "")") }
         case .clearJob:
             if isJobActive { throw MachineError("A job is still running") }
             if job.status == .toolchange {
@@ -1255,6 +1359,27 @@ public actor MachineSession {
             throw MachineError(
                 "From this work zero the program goes outside the machine's travel: \(over.joined(separator: "; "))."
                     + (z ? " Its safe-Z moves would hit the top limit switch: set Z zero lower, or lower the program's safe Z." : " Check the work zero."))
+        }
+    }
+
+    /// Move around a file's cut extents (work coordinates) with the spindle off, above the work: the program's
+    /// highest Z or the safe Z, whichever is higher, kept under the top of the travel. Shows where the job sits.
+    public func traceOutline(_ b: Bounds, name: String, by: String?) async throws {
+        try checkCanStart()
+        var z = max(b.max[2], config?.safeZ ?? 5)
+        if machine.homed == true, let env = config?.envelope { z = min(z, env.max[2] - 1 - machine.wco[2]) }
+        if z < b.max[2] - 0.01 || z < 0 { throw MachineError("There's no room above the work to trace the outline from this Z zero") }
+        try checkFitsTravel(Bounds(min: Vec3(b.min[0], b.min[1], z), max: Vec3(b.max[0], b.max[1], z)))
+        let feed = gnum(min(3000, config?.jogFeedXY ?? 3000))
+        let (x0, y0, x1, y1) = (gnum(b.min[0]), gnum(b.min[1]), gnum(b.max[0]), gnum(b.max[1]))
+        log(.info, "Tracing the outline of \(name) at Z\(gnum(z))", by: by)
+        let lines = [
+            "M5", "G90 G21", "G0 Z\(gnum(z))", "G0 X\(x0) Y\(y0)",
+            "G1 X\(x1) F\(feed)", "G1 Y\(y1)", "G1 X\(x0)", "G1 Y\(y0)",
+        ]
+        for l in lines {
+            let r = await user(l, by: by)
+            if !r.ok { throw MachineError("Outline trace stopped at \"\(l)\": \(r.error ?? "refused")") }
         }
     }
 

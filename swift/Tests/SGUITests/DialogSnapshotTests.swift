@@ -106,6 +106,68 @@ import Testing
         try render("start-overrun", StartDialog(req: StartRequest(fileId: "a", next: false)), m)
     }
 
+    /// Test runs: the Start dialog's choices, the job badge and check results.
+    @Test func runModes() async throws {
+        let m = model()
+        try render("start-testcut", StartDialog(req: StartRequest(fileId: "a", next: false), run: RunChoice(kind: .test, minZ: -0.5)), m)
+        try render("start-aircut", StartDialog(req: StartRequest(fileId: "a", next: false), run: RunChoice(kind: .air)), m)
+        try render("start-check", StartDialog(req: StartRequest(fileId: "a", next: false), run: RunChoice(kind: .check)), m)
+        try render("start-testcut-nochange", StartDialog(req: StartRequest(fileId: "a", next: false), run: RunChoice(kind: .test, minZ: -50)), m)
+        var s = try #require(m.state)
+        s.job.status = .done
+        s.job.fileId = "a"
+        s.job.fileName = "body-pocket.nc"
+        s.job.totalLines = 400
+        s.job.ackedLines = 400
+        s.job.mode = RunMode(check: true)
+        s.job.checkErrors = [CheckError(line: 11, text: "G1X20", message: "error:22: Feed rate has not yet been set or is undefined"),
+                             CheckError(line: 87, text: "G2X5Y5", message: "error:33: Motion target is invalid")]
+        m.state = s
+        try render("job-check-errors", JobPanel(s: s).frame(width: 330), m)
+        s.job.status = .running
+        s.job.ackedLines = 120
+        s.job.mode = RunMode(raiseZ: 10, spindleOff: true)
+        s.job.checkErrors = nil
+        m.state = s
+        try render("job-aircut", JobPanel(s: s).frame(width: 330), m)
+    }
+
+    @Test func grblSettings() async throws {
+        let m = model()
+        try render("grbl-settings", GrblSettingsView(s: m.state!).frame(width: 520, height: 600), m)
+    }
+
+    @Test func jobHistory() async throws {
+        let m = model()
+        let now = Date().timeIntervalSince1970 * 1000
+        let file = m.state!.library.first
+        m.state?.history = [
+            JobRecord(id: "4", fileId: file?.id, fileName: file?.name ?? "pocket.nc", startedAt: now - 2_000_000, endedAt: now - 600_000,
+                      seconds: 1380, outcome: .done, startedBy: "Design", ranOn: "Garage", endLine: 900, totalLines: 900),
+            JobRecord(id: "3", fileId: nil, fileName: "sign-outline.nc", group: "Sign", groupFile: 2, groupFiles: 3,
+                      startedAt: now - 9_000_000, endedAt: now - 8_000_000, seconds: 950, outcome: .stopped, startedBy: "Garage",
+                      ranOn: "Garage", endLine: 411, totalLines: 1200),
+            JobRecord(id: "2", fileId: nil, fileName: "sign-outline.nc", startedAt: now - 90_000_000, endedAt: now - 89_000_000,
+                      seconds: 300, outcome: .done, startedBy: "Garage", mode: "Test cut to Z -0.5", endLine: 1200, totalLines: 1200),
+            JobRecord(id: "1", fileId: nil, fileName: "sign-outline.nc", startedAt: now - 99_000_000, endedAt: now - 98_000_000,
+                      seconds: 12, outcome: .checked, startedBy: "Garage", mode: "Check", endLine: 1200, totalLines: 1200, checkErrors: 2),
+        ]
+        try render("history", HistoryView(s: m.state!).frame(width: 520, height: 360), m)
+    }
+
+    /// Garage mode: the big layout, with the machine idle and a file selected.
+    @Test func garage() async throws {
+        let m = model()
+        m.previewId = m.state?.library.first?.id
+        try render("garage", GarageWindow(s: m.state!).frame(width: 1500, height: 940), m)
+        // The file picker: files run lately first, then the newest added.
+        var s = m.state!
+        let last = try #require(s.library.last)
+        s.history = [JobRecord(id: "r", fileId: last.id, fileName: last.name, startedAt: 0, endedAt: 1, seconds: 1, outcome: .done, endLine: 1, totalLines: 1)]
+        #expect(garageFiles(s).first?.id == last.id)
+        #expect(garageFiles(s).count == min(25, s.library.count))
+    }
+
     @Test func dialogs() async throws {
         let m = model()
         try render("start", StartDialog(req: StartRequest(fileId: "a", next: false)), m)

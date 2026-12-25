@@ -110,17 +110,26 @@ KerfLine was already taken, so the apps are now a family under the
   The Mac holding the button renews it every 0.15 s; if the renewals stop for 0.6 s (Wi-Fi drop, app hidden) the
   machine cancels the jog itself. Homed, it runs to the end of travel and no further.
 - ✅ **Resume from line N** after a stop, with a safe preamble (modes, safe Z, XY, spindle on and spin-up, then down). Defaults to the line the cutter was on. Spindle stop/start while held. **Pause** stops at the current line and raises Z to the top (GRBL can't move in a feed hold, and the FoxAlien's firmware has no parking); Resume carries on from that line.
-- ⬜ **Check mode** (`$C`) dry run, which streams the file through GRBL's parser without moving, to catch
-  errors before cutting.
+- ✅ **Test runs** from the Start dialog: **Test cut** (no deeper than a Z you set; deeper moves run at it), **Air cut**
+  (every Z raised, 10 mm by default, spindle off by default) and **Check** (`$C`: GRBL parses every line without
+  moving and lists every line it refuses, then resets itself, keeping position and homing). The program is rewritten
+  as it's sent, so the file and work zero never change; programs with probing, G10/G92 or XZ/YZ arcs the limit would
+  change are refused. Resume carries the same test on. **Trace outline** moves around the cut extents at safe Z,
+  spindle off.
 - ✅ **Block a start** when the toolpath goes outside the machine travel (homed): the Start dialog won't start it.
-- ⬜ **Settings editor:** change `$` settings from the table instead of typing them in the console.
+- ✅ **Settings editor:** Tools ▸ Settings lists every `$` setting; type a value and press Return. Values are checked
+  first (numbers, on/off, masks, no zero steps), homing/limit/steps/travel settings ask first, and `$$` is re-read.
 
 ### Visualizer
-- ⬜ Track the executing line exactly by adding `N` line numbers and reading `Ln:` from status reports.
-  Today it's estimated from acknowledged lines minus the planner queue.
-- ⬜ Depth-aware drawing. Later passes over the same XY at a lower Z draw over cut segments, which hides
-  some of the gold. Draw finished segments on top, or add a "hide below current Z" slider.
-- ⬜ Check that very large files (3D finishing passes run to 1M+ lines) parse off the main thread without the UI stuttering.
+- ✅ Exact line tracking where the firmware allows it: when `$I` shows "N" in `[OPT:]` (built with line numbers),
+  each job line goes out with `N<its line in the file>` and `Ln:` gives the running line (progress, pause/resume line).
+  Stock GRBL builds don't report `Ln:`, so there it's still estimated from acknowledged lines minus the planner queue.
+  The FoxAlien's firmware reports `[OPT:VZ,…]` (no "N"), so on it tracking stays estimated unless it's reflashed.
+- ✅ Depth-aware drawing: finished segments are drawn on top, and **Show down to** / **Follow cutter** hide the
+  toolpath below a chosen depth or the cutter's.
+- ✅ Very large files: checked with a 1M-line finishing pass (`SG_PERF=1 swift test -c release --filter LargeFileTests`).
+  Parsing (1.8 s), library analysis and job start run off the main thread; drawing it takes 44 ms. The resume dialog
+  worked out its plan on the main thread on every redraw (1 s deep in the file); it now does that in the background.
 - 💡 Stock box and simulated material removal, like SwarfPath's simulation.
 
 ### Comfort and safety
@@ -130,8 +139,10 @@ KerfLine was already taken, so the apps are now a family under the
   SwarfGRBL is in front), and a Dock badge: N% running, Bit, ‖ held, ! alarm or error, ✓ done.
 - ✅ **Macro buttons:** pin a macro ("Show as a button in the Position panel") to get a button under Probe…. The
   default Park macro is pinned.
-- ⬜ Touch-friendly "garage mode": bigger buttons, full screen, wake lock so the display stays on.
-- ⬜ Job history: what ran, when, how long, who started it, and how it ended.
+- ✅ **Garage mode** (View ▸ Garage Mode, ⌃⌘G): big DRO, jog and job buttons, full screen, screen kept on while open;
+  remembered per Mac.
+- ✅ **Job history** (Tools ▸ History): what ran, when, how long, who started it, which Mac ran it, how it ended, and
+  the line it stopped on. Recorded by the Mac with the machine and synced with the library (records are only added).
 - ✅ Warn when hub and agent versions differ (2.0's update banner).
 - 💡 Optional PIN for starting jobs, in case other people use the home network.
 - 💡 Webcam view of the machine in the UI.
@@ -144,4 +155,4 @@ KerfLine was already taken, so the apps are now a family under the
 
 ### Engineering
 - ⬜ A UI test that drives both apps (today the two-Mac flows are covered by in-process link tests and the rehearsal).
-- ⬜ Show machine and job status in the Mac app's window and Dock icon (progress badge, alarm colour).
+- ✅ Show job status on the Dock icon (progress, bit change, held, alarm, done badges).

@@ -448,4 +448,26 @@ private func text(_ s: String) -> Data { Data("G21 G90\n\(s)\nM30".utf8) }
             #expect(await lib.config().safeZ == 9)
         }
     }
+
+    @Test func jobHistoryFromBothMacsEndsUpOnBoth() async throws {
+        let p = Pair()
+        try await p.open()
+        func run(_ id: String, ended: Double, _ outcome: JobOutcome, on mac: String) -> JobRecord {
+            JobRecord(id: id, fileId: nil, fileName: "\(id).nc", startedAt: ended - 60_000, endedAt: ended, seconds: 60,
+                      outcome: outcome, ranOn: mac, endLine: 10, totalLines: 10)
+        }
+        try await p.a.recordJob(run("one", ended: 1_000_000, .done, on: "Design"))
+        try await p.b.recordJob(run("two", ended: 2_000_000, .stopped, on: "Garage"))
+        await p.connect()
+        #expect(await p.settled())
+        for lib in [p.a!, p.b!] {
+            #expect(await lib.history().map(\.id) == ["two", "one"])
+        }
+        // The same end recorded twice keeps one record, on both.
+        try await p.b.recordJob(run("two", ended: 2_000_000, .stopped, on: "Garage"))
+        try await p.b.recordJob(run("three", ended: 3_000_000, .checked, on: "Garage"))
+        #expect(await until { await p.a.history().count == 3 })
+        #expect(await p.a.history().first?.outcome == .checked)
+        #expect(await p.b.history().count == 3)
+    }
 }

@@ -8,6 +8,7 @@ import SwiftUI
 
 struct DroPanel: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.garage) private var garage
     let s: AppState
     @State private var confirmXYZ0 = false
 
@@ -22,9 +23,9 @@ struct DroPanel: View {
             VStack(spacing: 6) {
                 ForEach(Array(Axis.allCases.enumerated()), id: \.offset) { i, a in
                     HStack(spacing: 8) {
-                        Text(a.rawValue).font(.system(size: 18, weight: .bold, design: .monospaced)).foregroundStyle(axisColor(a)).frame(width: 18)
+                        Text(a.rawValue).font(.system(size: garage ? 30 : 18, weight: .bold, design: .monospaced)).foregroundStyle(axisColor(a)).frame(width: garage ? 30 : 18)
                         VStack(alignment: .trailing, spacing: 0) {
-                            Text(fixed(s.machine.wpos[i], 3)).font(.system(size: 22, weight: .medium, design: .monospaced)).foregroundStyle(Color.offwhite)
+                            Text(fixed(s.machine.wpos[i], 3)).font(.system(size: garage ? 40 : 22, weight: .medium, design: .monospaced)).foregroundStyle(Color.offwhite)
                             Text("M \(fixed(s.machine.mpos[i], 3))").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Color.steelDim)
                         }
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -122,6 +123,7 @@ func axisColor(_ a: Axis) -> Color {
 
 struct JogPanel: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.garage) private var garage
     let s: AppState
 
     var body: some View {
@@ -173,7 +175,7 @@ struct JogPanel: View {
                         ? "Move while a button or key is held, up to the end of travel; let go to stop"
                         : "Move while a button or key is held; let go to stop. Not homed: at most \(fixed(s.config.jogSteps.max() ?? 50, 0)) mm a press")
             }
-            HStack(spacing: 8) {
+            if !garage { HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("XY feed (mm/min)").font(.system(size: 11)).foregroundStyle(Color.steel)
                     TextField("", value: $model.jogFeedXY, format: .number).monospaced().gccField()
@@ -182,7 +184,7 @@ struct JogPanel: View {
                     Text("Z feed (mm/min)").font(.system(size: 11)).foregroundStyle(Color.steel)
                     TextField("", value: $model.jogFeedZ, format: .number).monospaced().gccField()
                 }
-            }
+            } }
         }
     }
 

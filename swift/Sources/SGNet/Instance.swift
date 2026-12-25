@@ -108,6 +108,11 @@ public actor Instance {
     /// can't change it mid-run; the shas are pinned in the library until the job ends.
     private var jobContent: [String: Data] = [:]
     private var jobPins: [String] = []
+    /// The last run recorded in the history, so repeated job events record it once.
+    private var lastRecorded: String?
+    /// How long a stop waits before it's recorded (long enough for Pause to raise Z).
+    var historySettleSeconds = 7.0
+    func setHistorySettle(_ s: Double) { historySettleSeconds = s }
     private var subscribers: [UUID: AsyncStream<InstanceEvent>.Continuation] = [:]
 
     public init(_ options: InstanceOptions, library: Library) {
@@ -250,7 +255,8 @@ public actor Instance {
             machineOn: machineOn, peerCode: peer?.code)
         return AppState(
             link: link, machine: view.machine, job: view.job, library: await library.items(), folders: await library.folders(),
-            libraryRoot: library.root.path, macros: await library.macros(), config: await library.config(), console: view.console)
+            libraryRoot: library.root.path, macros: await library.macros(), config: await library.config(), console: view.console,
+            history: await library.history())
     }
 
     // MARK: Uploads
@@ -348,10 +354,14 @@ public actor Instance {
             if await session.isJobActive { throw MachineError("Can't disconnect while a job is running") }
             autoConnect = false
             await session.disconnect()
-        case .start(let fileId, let group, let fromLine, let spindleOff):
-            try await startJob(fileId, runGroup: group == true, fromLine: fromLine, spindleOff: spindleOff == true, by: by)
-        case .startNext(let zSet):
-            try await startNext(zSet: zSet == true, by: by)
+        case .start(let fileId, let group, let fromLine, let spindleOff, let mode):
+            try await startJob(fileId, runGroup: group == true, fromLine: fromLine, spindleOff: spindleOff == true, mode: mode, by: by)
+        case .startNext(let zSet, let mode):
+            try await startNext(zSet: zSet == true, mode: mode, by: by)
+        case .traceOutline(let fileId):
+            guard let item = await library.item(fileId) else { throw MachineError("That file is not in the library") }
+            guard let b = item.cutBounds ?? item.bounds else { throw MachineError("\(item.name) has no moves to trace") }
+            try await session.traceOutline(b, name: item.name, by: by)
         default:
             try await session.command(cmd, by: by)
         }
@@ -397,7 +407,7 @@ public actor Instance {
 
     // MARK: Jobs (always from this Mac's library)
 
-    private func startJob(_ fileId: String, runGroup: Bool, fromLine: Int?, spindleOff: Bool, by: String) async throws {
+    private func startJob(_ fileId: String, runGroup: Bool, fromLine: Int?, spindleOff: Bool, mode: RunMode?, by: String) async throws {
         if await session.job.status == .toolchange {
             throw MachineError("A group is waiting for a bit change. Use Start next, or End group first")
         }
@@ -413,29 +423,38 @@ public actor Instance {
             }
         }
         releasePins()
-        try await load(item, files, by: by, group: group, fromLine: fromLine, spindleOff: spindleOff)
+        try await load(item, files, by: by, group: group, fromLine: fromLine, spindleOff: spindleOff, mode: mode)
     }
 
     /// After a bit change: the next file of the group, as it was when the group started.
-    private func startNext(zSet: Bool, by: String) async throws {
+    private func startNext(zSet: Bool, mode: RunMode?, by: String) async throws {
         let job = await session.job
         guard job.status == .toolchange, var g = job.group, g.index + 1 < g.files.count else {
             throw MachineError("No group is waiting for the next file")
         }
         try await session.checkCanStart()
         let m = await session.machine
-        if job.nextZ(wcoZ: m.wco[2], lastProbe: m.lastProbe) == .stale, !zSet {
+        // A check doesn't move. An air cut does need Z: a longer bit could reach the work even 10 mm up.
+        if job.nextZ(wcoZ: m.wco[2], lastProbe: m.lastProbe) == .stale, !zSet, !(mode?.isCheck ?? false) {
             throw MachineError("Z hasn't been probed or zeroed since the bit change: work Z is still the last bit's. Probe Z with the new bit first")
         }
         let next = g.files[g.index + 1]
         guard let item = await library.item(next.id) else { throw MachineError("\(next.name) is no longer in the library") }
         g.index += 1
         // The whole group was checked for spindle-off cuts when it started.
-        try await load(item, [item], by: by, group: g, fromLine: nil, spindleOff: true)
+        try await load(item, [item], by: by, group: g, fromLine: nil, spindleOff: true, mode: mode)
     }
 
     /// `spindleOff`: the user confirmed running files that cut with the spindle off; otherwise they're refused.
-    private func load(_ item: LibraryItem, _ files: [LibraryItem], by: String, group: JobGroup?, fromLine: Int?, spindleOff: Bool) async throws {
+    /// `mode`: a test run; the program is rewritten (`applyRunMode`) before it's streamed, the file stays as it is.
+    private func load(
+        _ item: LibraryItem, _ files: [LibraryItem], by: String, group: JobGroup?, fromLine: Int?, spindleOff: Bool, mode: RunMode?
+    ) async throws {
+        let mode = mode.flatMap { $0.isNormal ? nil : $0 }
+        if let problem = mode?.problem(cutBounds: item.cutBounds) { throw MachineError(problem) }
+        if mode?.isCheck == true, group != nil { throw MachineError("Check one file at a time") }
+        // Nothing is cut with the spindle off in an air cut with the spindle left off, or in check mode.
+        let spindleOff = spindleOff || mode?.spindleOff == true || mode?.isCheck == true
         let previous = await session.job
         await session.markLoading(fileId: item.id, fileName: item.name, by: by)
         func fail(_ error: Error) async -> Error {
@@ -473,13 +492,20 @@ public actor Instance {
         // The machine could have changed state while loading.
         do {
             try await session.checkCanStart(loading: true)
-            try await session.checkFitsTravel(item.bounds)
+            try await session.checkFitsTravel(mode?.bounds(item.bounds) ?? item.bounds)
+            if let mode, mode.rewrites {
+                let r = try applyRunMode(text, mode)
+                text = r.text
+                await session.log(.info, "\(mode.label ?? "Test run"): \(r.changedLines) line\(r.changedLines == 1 ? "" : "s") changed"
+                    + (r.spindleStartsRemoved > 0 ? ", spindle starts left out" : ""), by: by)
+            }
         } catch {
             throw await fail(error)
         }
         do {
             try await session.startJob(
-                text, MachineSession.JobMeta(fileId: item.id, fileName: item.name, by: by, estSeconds: item.estSeconds, group: group, fromLine: fromLine))
+                text, MachineSession.JobMeta(
+                    fileId: item.id, fileName: item.name, by: by, estSeconds: item.estSeconds, group: group, fromLine: fromLine, mode: mode))
         } catch {
             await session.cancelLoading(error.localizedDescription)
             throw error
@@ -505,6 +531,21 @@ public actor Instance {
             // Look at the job now, not this (possibly stale) event: a new job may have started.
             let now = await session.job.status
             if ![.loading, .running, .paused, .stopping, .toolchange].contains(now), !jobPins.isEmpty { releasePins() }
+            // The Mac running the job keeps its history.
+            if let r = jobRecord(j, ranOn: options.name), r.id != lastRecorded {
+                lastRecorded = r.id
+                if r.outcome == .stopped {
+                    // A Pause stops first and raises Z after: wait to see whether this stop was one.
+                    Task { [session, library, name = options.name, delay = historySettleSeconds] in
+                        try? await Task.sleep(for: .seconds(delay))
+                        let cur = await session.job
+                        let final = cur.startedAt == j.startedAt ? jobRecord(cur, ranOn: name) ?? r : r
+                        try? await library.recordJob(final)
+                    }
+                } else {
+                    try? await library.recordJob(r)
+                }
+            }
         case .console(let lines):
             link?.send(.console(lines))
         case .toast(let t):

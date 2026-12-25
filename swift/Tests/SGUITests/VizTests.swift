@@ -72,6 +72,29 @@ import ImageIO
         #expect(count(px, (0xd8, 0xb6, 0x72)) > 20)  // the tool
     }
 
+    @Test func cutStaysOnTopAndTheFloorHidesWhatsBelow() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
+        let r = try #require(ToolpathRenderer(device: device, sampleCount: 1))
+        // Seen from the front, the second pass (Y 0, nearer) lies exactly over the first (Y 20).
+        let p = LoadedProgram(sha: "y", text: "G21 G90\nG0 X0 Y20 Z-1\nG1 X60 F1000\nG0 Z5\nG0 X0 Y0\nG1 Z-1\nG1 X60\nM30\n", rapidRate: 5000)
+        r.setProgram(p.analysis.segments, bounds: p.analysis.bounds)
+        r.setView(.front)
+        r.setProgress(2)
+        var px = try #require(r.snapshot(width: 400, height: 300, sampleCount: 1))
+        if let dir = ProcessInfo.processInfo.environment["SG_SNAPSHOT_DIR"] { writePNG(px, 400, 300, "\(dir)/viz-cut-on-top.png") }
+        #expect(count(px, (0xc5, 0xa0, 0x59)) > 50)  // the cut pass shows through the nearer one still to cut
+        r.setProgress(-1)
+        px = try #require(r.snapshot(width: 400, height: 300, sampleCount: 1))
+        let all = count(px, (0x9a, 0x9a, 0x9a))
+        #expect(all > 50)
+        r.setFloor(0)
+        px = try #require(r.snapshot(width: 400, height: 300, sampleCount: 1))
+        #expect(count(px, (0x9a, 0x9a, 0x9a)) < all / 4)  // both cuts at Z -1 hidden
+        r.setFloor(nil)
+        px = try #require(r.snapshot(width: 400, height: 300, sampleCount: 1))
+        #expect(count(px, (0x9a, 0x9a, 0x9a)) == all)
+    }
+
     func writePNG(_ px: [UInt8], _ w: Int, _ h: Int, _ path: String) {
         var rgba = px
         for i in stride(from: 0, to: rgba.count, by: 4) { rgba.swapAt(i, i + 2) }

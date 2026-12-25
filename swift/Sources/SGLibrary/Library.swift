@@ -442,6 +442,26 @@ public actor Library {
         notify()
     }
 
+    // MARK: - Job history
+
+    /// Keep the record of a run that just ended. Records never change, so one already here (the same end seen twice,
+    /// or arrived from the other Mac) is left alone.
+    public func recordJob(_ r: JobRecord) throws {
+        let added = try db.transaction { () -> Bool in
+            if try !db.query("SELECT 1 FROM history WHERE id=?", [r.id]).isEmpty { return false }
+            _ = try record("history", r.id, "value", r, base: nil)
+            try db.run("INSERT INTO history(id, json, endedAt) VALUES(?,?,?)", [r.id, json(r), r.endedAt])
+            return true
+        }
+        if added { notify() }
+    }
+
+    /// The most recent runs first.
+    public func history(limit: Int = 300) -> [JobRecord] {
+        let rows = (try? db.query("SELECT json FROM history ORDER BY endedAt DESC LIMIT ?", [limit])) ?? []
+        return rows.compactMap { $0.string("json").flatMap { try? JSONDecoder().decode(JobRecord.self, from: Data($0.utf8)) } }
+    }
+
     public func config() -> MachineConfig {
         guard let json = try? db.query("SELECT value FROM config WHERE key='machine'").first?.string("value"),
               let c = try? JSONDecoder().decode(MachineConfig.self, from: Data(json.utf8))
@@ -812,6 +832,17 @@ func migrate(_ db: Database) throws {
                 ALTER TABLE macros ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
                 UPDATE macros SET pinned=1 WHERE id='park' AND stamp LIKE '0000000000000000-%';
                 PRAGMA user_version = 3;
+                """)
+        }
+    }
+    if db.userVersion < 4 {
+        // Job history (records are written once, never edited).
+        try db.transaction {
+            try db.exec(
+                """
+                CREATE TABLE history(id TEXT PRIMARY KEY, json TEXT NOT NULL, endedAt REAL NOT NULL);
+                CREATE INDEX history_ended ON history(endedAt);
+                PRAGMA user_version = 4;
                 """)
         }
     }

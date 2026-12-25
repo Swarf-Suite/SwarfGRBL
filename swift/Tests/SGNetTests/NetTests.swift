@@ -324,6 +324,71 @@ actor Got {
         #expect(await until(15000) { await m.hub.state().job.status == .done })
     }
 
+    @Test func aTestCutNeverGoesBelowItsLimitAndAnAirCutStaysUp() async throws {
+        let m = Macs()
+        try await m.startHub(machine: .simulator(FakeGrblOptions(speed: 20, homingRequired: false, bootDelayMs: 0)))
+        defer { Task { await m.stop() } }
+        try await m.hub.execute(.connect(port: nil), by: "Design")
+        #expect(await until { let s = await m.hub.state().machine; return s.connection == .connected && s.status == .idle })
+        let text = "G21 G90\nG0 Z5\nG0 X0 Y0\nM3 S10000\nG1 Z-3 F300\nG1 X10 F800\nG1 Z-1.5\nG1 X0\nG0 Z5\nM5\n"
+        let item = try await m.hub.library.add(Data(text.utf8), AddOptions(name: "deep.nc"))
+        func run(_ mode: RunMode) async throws -> (lowest: Double, job: JobState, console: [String]) {
+            try await m.hub.execute(.start(fileId: item.id, group: nil, fromLine: nil, mode: mode), by: "Design")
+            var lowest = Double.infinity
+            #expect(await until(15000) {
+                let s = await m.hub.state()
+                // From the first plunge on (before it, the tool is where the last run left it).
+                if s.job.status == .running, (s.job.cuttingLine ?? 0) >= 4 { lowest = min(lowest, s.machine.wpos[2]) }
+                return s.job.status == .done && s.machine.status == .idle
+            })
+            let s = await m.hub.state()
+            return (lowest, s.job, s.console.map(\.text))
+        }
+        let test = try await run(RunMode(minZ: -1))
+        #expect(test.lowest >= -1 - 1e-6)
+        #expect(test.lowest < -0.9)
+        #expect(test.job.mode == RunMode(minZ: -1))
+        #expect(test.console.contains { $0.contains("Depth limited to Z -1: 2 lines changed") })
+
+        let air = try await run(RunMode(raiseZ: 10, spindleOff: true))
+        #expect(air.lowest >= 7 - 1e-6) // the deepest move, Z-3, is now Z7
+        #expect(air.console.contains { $0.contains("spindle starts left out") })
+
+        // A limit below the file's deepest cut would change nothing: refused, so the run isn't mistaken for a test.
+        await #expect(throws: MachineError.self) {
+            try await m.hub.execute(.start(fileId: item.id, group: nil, fromLine: nil, mode: RunMode(minZ: -5)), by: "Design")
+        }
+    }
+
+    @Test func theMacRunningAJobKeepsItsHistory() async throws {
+        let m = Macs()
+        try await m.startHub(machine: .simulator(FakeGrblOptions(speed: 20, homingRequired: false, bootDelayMs: 0)))
+        defer { Task { await m.stop() } }
+        await m.hub.setHistorySettle(0.3)
+        try await m.hub.execute(.connect(port: nil), by: "Design")
+        #expect(await until { let s = await m.hub.state().machine; return s.connection == .connected && s.status == .idle })
+        let short = try await m.hub.library.add(Data("G21 G90\nG0 Z5\nG0 X0 Y0\nM3 S10000\nG1 X5 F3000\nG0 Z5\n".utf8), AddOptions(name: "short.nc"))
+        try await m.hub.execute(.start(fileId: short.id, group: nil, fromLine: nil, mode: nil), by: "Design")
+        #expect(await until(15000) { await m.hub.state().history?.count == 1 })
+        let done = try #require(await m.hub.state().history?.first)
+        #expect(done.fileName == "short.nc" && done.outcome == .done && done.startedBy == "Design" && done.ranOn == "Design")
+        #expect(await until { await m.hub.state().machine.status == .idle })
+
+        // A long one stopped part way, then the same file paused (Z raised).
+        let long = try await m.hub.library.add(
+            Data(("G21 G90\nG0 Z5\nG0 X0 Y0\nM3 S10000\n" + (1...200).map { "G1 X\($0 % 2 * 50) F600" }.joined(separator: "\n")).utf8),
+            AddOptions(name: "long.nc"))
+        for (stop, outcome) in [(Command.stop, JobOutcome.stopped), (.pauseLift, .paused)] {
+            try await m.hub.execute(.start(fileId: long.id, group: nil, fromLine: nil, mode: nil), by: "Design")
+            #expect(await until { (await m.hub.state().job.cuttingLine ?? 0) >= 4 })
+            try await m.hub.execute(stop, by: "Design")
+            #expect(await until(15000) { await m.hub.state().history?.first?.outcome == outcome })
+            #expect(await m.hub.state().history?.first?.unfinished == true)
+            #expect(await until { await m.hub.state().machine.status == .idle })
+        }
+        #expect(await m.hub.state().history?.count == 3)
+    }
+
     @Test func scriptsOnThisMacCanSendCommands() async throws {
         let m = Macs()
         try await m.startHub(machine: fastSim)

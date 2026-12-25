@@ -43,6 +43,8 @@ public struct FakeGrblOptions: Sendable {
     public var probeBox: ProbeBox?
     /// Built with single-axis homing (`$HX`…, "H" in `[OPT:]`). Stock GRBL 1.1 isn't: `$HX` is error:3.
     public var singleAxisHoming = true
+    /// Built with line numbers (`USE_LINE_NUMBERS`, "N" in `[OPT:]`): status reports carry `Ln:` for the block running.
+    public var lineNumbers = false
 
     public init(
         speed: Double = 1, homingRequired: Bool = true, softLimits: Bool = false, workOffset: Vec3 = Vec3(-400, -400, -60),
@@ -113,6 +115,8 @@ private struct Block {
     var jog: Bool
     /// A probe move: report the result when it completes.
     var probe: (contact: Bool, alarmOnMiss: Bool)?
+    /// The line's `N` number (0 for none).
+    var n = 0
 }
 
 private let version = "1.1h.20190825"
@@ -157,6 +161,10 @@ public final class FakeGrbl: Transport, @unchecked Sendable {
     /// The axes the homing cycle in progress homes.
     private var homingAxes: [Int] = [0, 1, 2]
     private var probing = false
+    /// Where the program has got to in check mode (work coordinates); nothing really moves.
+    private var checkPos = Vec3.zero
+    /// The `N` number of the line being parsed.
+    private var lineN = 0
     private var pendingOkAfterHome = false
     private var dropOks = 0
     /// Opened but not booted yet: like GRBL resetting as the port opens, nothing is read until the
@@ -348,6 +356,7 @@ public final class FakeGrbl: Transport, @unchecked Sendable {
     }
 
     private func softReset() {
+        checkPos = _mpos - _wco
         let moving = (_state == .run || _state == .jog || _state == .home) && !holdComplete
         rx = []
         planner = []
@@ -378,6 +387,7 @@ public final class FakeGrbl: Transport, @unchecked Sendable {
         let spinning = spindleOn && !_spindleStopped
         let speed = spinning ? (spindleSpeed * spindleOv / 100).rounded() : 0
         var s = "<\(state)|MPos:\(f3(_mpos))|Bf:\(opts.plannerSize - planner.count),\(opts.rxSize - rx.count)|FS:\(jsNumber(feed.rounded())),\(jsNumber(speed))"
+        if opts.lineNumbers, let n = planner.first?.n, n > 0 { s += "|Ln:\(n)" }
         if probeTouching() { s += "|Pn:P" }
         if spinning { s += "|A:S" }
         let wco = f3(_wco)
@@ -524,7 +534,7 @@ public final class FakeGrbl: Transport, @unchecked Sendable {
             return send("ok")
         case "$I":
             send("[VER:\(version):]")
-            send("[OPT:V\(opts.singleAxisHoming ? "H" : ""),\(opts.plannerSize),\(opts.rxSize)]")
+            send("[OPT:V\(opts.singleAxisHoming ? "H" : "")\(opts.lineNumbers ? "N" : ""),\(opts.plannerSize),\(opts.rxSize)]")
             return send("ok")
         case "$X":
             if _state == .alarm {
@@ -547,7 +557,20 @@ public final class FakeGrbl: Transport, @unchecked Sendable {
             homingRemaining = 1
             pendingOkAfterHome = true
             return
-        case "$C", "$SLP", "$N", "$RST=*", "$RST=$", "$RST=#":
+        case "$C":
+            // Check mode: lines are parsed and answered, nothing moves. Leaving it resets, keeping the position.
+            if _state == .check {
+                send("[MSG:Disabled]")
+                send("ok")
+                softReset()
+                return
+            }
+            if _state != .idle { return send("error:8") }
+            _state = .check
+            checkPos = _mpos - _wco
+            send("[MSG:Enabled]")
+            return send("ok")
+        case "$SLP", "$N", "$RST=*", "$RST=$", "$RST=#":
             return send("ok")
         default:
             break
@@ -598,6 +621,7 @@ public final class FakeGrbl: Transport, @unchecked Sendable {
 
     private func gcode(_ line: String) {
         let words = parseWords(line)
+        lineN = Int(words.first { $0.letter == "N" }?.value ?? 0)
         let gs = words.filter { $0.letter == "G" }.map(\.value)
         let axisWords = words.filter { axisIndex($0.letter) != nil }
 
@@ -609,6 +633,8 @@ public final class FakeGrbl: Transport, @unchecked Sendable {
                 if w.value == 5 || w.value == 2 || w.value == 30 { spindleOn = false }
             }
         }
+
+        if _state == .check { return check(line, words, gs) }
 
         // Work offsets
         if gs.contains(10) {
@@ -642,6 +668,27 @@ public final class FakeGrbl: Transport, @unchecked Sendable {
             return send("error:22")
         }
         plan(segs.map { $0.to + _wco }, feed: first.feed, rapid: !feedMove)
+    }
+
+    /// Check mode: follow the program's modes and position without planning anything, answering as GRBL would.
+    private func check(_ line: String, _ words: [Word], _ gs: [Double]) {
+        if gs.contains(10) || gs.contains(92) || gs.contains(28) || gs.contains(30) || gs.contains(53) { return send("ok") }
+        if gs.contains(where: { [38.2, 38.3, 38.4, 38.5].contains($0) }) { return send("ok") }
+        interp.setPosition(checkPos)
+        let motionBefore = interp.motion
+        let segs = interp.step(line)
+        guard let first = segs.first else { return send("ok") }
+        if first.type == .feed && !(first.feed > 0) {
+            interp.motion = motionBefore
+            return send("error:22")
+        }
+        if opts.softLimits, !segs.allSatisfy({ inEnvelope($0.to + _wco) }) {
+            _state = .alarm
+            send("ALARM:2")
+            return
+        }
+        checkPos = segs.last!.to
+        send("ok")
     }
 
     /// G38.2 / G38.3 toward the plate (G38.4 / G38.5, probing away, are treated as misses).
@@ -691,7 +738,7 @@ public final class FakeGrbl: Transport, @unchecked Sendable {
             send("ALARM:2")
             return
         }
-        planner.append(Block(points: points, feed: feed, rapid: rapid, jog: false))
+        planner.append(Block(points: points, feed: feed, rapid: rapid, jog: false, n: lineN))
         if _state == .idle { _state = .run }
         send("ok")
     }

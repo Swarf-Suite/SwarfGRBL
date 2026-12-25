@@ -13,7 +13,7 @@ private let shaderSource = """
 #include <metal_stdlib>
 using namespace metal;
 
-struct Uniforms { float4x4 mvp; float2 viewport; float width; };
+struct Uniforms { float4x4 mvp; float2 viewport; float width; float floorZ; };
 struct VOut { float4 position [[position]]; float4 color; };
 
 vertex VOut vmain(uint vid [[vertex_id]],
@@ -50,8 +50,10 @@ vertex VOut lmain(uint vid [[vertex_id]],
     float4 p = c.x > 0.5 ? b : a;
     float2 off = (normal * c.y + dir * (c.x > 0.5 ? 0.5 : -0.5)) * u.width * 0.5;
     p.xy += off / (u.viewport * 0.5) * p.w;
+    // Below the floor (both ends): not drawn, so lower passes don't cover the ones above.
+    bool hidden = (a.w < n && b.w < n) || (pos[seg * 2].z < u.floorZ && pos[seg * 2 + 1].z < u.floorZ);
     VOut o;
-    o.position = (a.w < n && b.w < n) ? float4(0, 0, -2, 1) : p;
+    o.position = hidden ? float4(0, 0, -2, 1) : p;
     o.color = col[seg];
     return o;
 }
@@ -104,6 +106,7 @@ private struct Uniforms {
     var mvp: simd_float4x4
     var viewport: SIMD2<Float>
     var width: Float
+    var floorZ: Float = -.infinity
 }
 
 @MainActor
@@ -131,6 +134,8 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
     private var toolScale: Float = 1.2
     private var axesScale: Float = 1
     private var bounds: Bounds?
+    /// The program's segments wholly below this Z aren't drawn (nil: all are).
+    private(set) var floorZ: Double?
 
     /// What a view fits: the program plus work zero and its axes, so the gizmo stays on screen.
     private var fitBounds: Bounds? {
@@ -225,6 +230,13 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
             colors[i] = segRapid[i] ? (done ? VizColor.rapidDone : VizColor.rapid) : (done ? VizColor.feedDone : VizColor.feed)
         }
         doneCount = target
+        redraw()
+    }
+
+    /// Hide the program below `z` (nil shows it all).
+    func setFloor(_ z: Double?) {
+        guard z != floorZ else { return }
+        floorZ = z
         redraw()
     }
 
@@ -334,14 +346,17 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
         guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
         let vp = camera.projection * camera.view
 
-        func draw(_ m: Mesh?, _ model: simd_float4x4 = matrix_identity_float4x4) {
+        func draw(_ m: Mesh?, _ model: simd_float4x4 = matrix_identity_float4x4, range: Range<Int>? = nil, floor: Double? = nil) {
             guard let m else { return }
-            var u = Uniforms(mvp: vp * model, viewport: size, width: m.width * scale)
+            let r = range ?? 0..<m.count
+            guard !r.isEmpty else { return }
+            var u = Uniforms(mvp: vp * model, viewport: size, width: m.width * scale, floorZ: floor.map(Float.init) ?? -.infinity)
             enc.setRenderPipelineState(m.lines ? linePipeline : triPipeline)
             enc.setVertexBuffer(m.positions, offset: 0, index: 0)
             enc.setVertexBuffer(m.colors, offset: 0, index: 1)
             enc.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 2)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: m.lines ? m.count * 6 : m.count)
+            let per = m.lines ? 6 : 1
+            enc.drawPrimitives(type: .triangle, vertexStart: r.lowerBound * per, vertexCount: r.count * per)
         }
 
         // The grid is the floor: drawn first, without depth, so nothing fights with it.
@@ -349,7 +364,15 @@ final class ToolpathRenderer: NSObject, MTKViewDelegate {
         grid.forEach { draw($0) }
         enc.setDepthStencilState(depth)
         draw(envelope)
-        draw(paths)
+        if let paths {
+            // What's still to cut, then what's been cut on top of it, so later, deeper passes over the same place
+            // never hide the gold.
+            let done = min(doneCount, paths.count)
+            draw(paths, range: done..<paths.count, floor: floorZ)
+            enc.setDepthStencilState(background)
+            draw(paths, range: 0..<done, floor: floorZ)
+            enc.setDepthStencilState(depth)
+        }
         draw(axes, scaleMatrix(axesScale))
         if let t = toolAt { draw(tool, translate(t) * scaleMatrix(toolScale)) }
         enc.endEncoding()

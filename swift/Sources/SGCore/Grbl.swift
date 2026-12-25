@@ -257,5 +257,21 @@ public let grblSettings: [Int: SettingInfo] = [
     132: .init(name: "Z-axis maximum travel", unit: "mm"),
 ]
 
+/// Why a new value for `$<key>` can't be sent, if it can't: not a number, the wrong kind, or out of range.
+public func settingValueProblem(_ key: Int, _ value: String) -> String? {
+    let t = value.trimmingCharacters(in: .whitespaces)
+    guard let v = Double(t), v.isFinite else { return "$\(key) needs a number" }
+    switch grblSettings[key]?.unit {
+    case "bool": if v != 0 && v != 1 { return "$\(key) is on or off: 1 or 0" }
+    case "mask": if v < 0 || v > 255 || v != v.rounded() { return "$\(key) is a mask: a whole number from 0 to 255" }
+    default: if v < 0 { return "$\(key) can't be negative" }
+    }
+    if [100, 101, 102, 110, 111, 112, 120, 121, 122].contains(key), v == 0 { return "$\(key) can't be 0" }
+    return nil
+}
+
+/// Settings that change where the machine thinks it is or how far it can go: confirm before sending.
+public func settingNeedsCare(_ key: Int) -> Bool { [5, 20, 21, 22, 23, 27, 100, 101, 102, 130, 131, 132].contains(key) }
+
 public func describeError(_ code: Int) -> String { grblErrors[code] ?? "Unknown error \(code)" }
 public func describeAlarm(_ code: Int) -> String { grblAlarms[code] ?? "Unknown alarm \(code)" }

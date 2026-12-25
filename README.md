@@ -156,7 +156,7 @@ at the top level. Re-sending a file with the same name replaces it, and the old 
 |---|---|
 | Top bar | Hub, agent and machine status, who sent the last command, Home, Unlock, and big Hold / Stop buttons. Banners below it for alarms, settings checks, updates and conflicts |
 | Left | Position readout (work and machine), zero, go to zero and home per axis, zero XY / Z, an amber **Go to XY0** and a red **Go to XYZ0** (which asks first, saying where the file expects Z zero), the big green **Probe** button for the touch plate or XYZ block, jog pad with step and feed presets or **Hold** (arrow keys and Page Up / Down also jog), and buttons for pinned macros |
-| Centre | 3D toolpath: remaining cuts in steel, finished cuts in gold, live tool position, work zero and machine envelope. Progress bar with %, line count, elapsed time and time left |
+| Centre | 3D toolpath: remaining cuts in steel, finished cuts in gold (drawn on top, so deeper passes over the same place never hide them), live tool position, work zero and machine envelope. **Show down to** hides the toolpath below a depth, to look at one layer at a time; **Follow cutter** does that during a job at the cutter's own depth. Progress bar with %, line count, elapsed time and time left |
 | Right | Job controls (including running a file group in order, with a bit-change stop between files) and feed / spindle / rapid overrides, the file library, console with manual G-code entry, and macros |
 
 **Home** on an axis row homes just that axis. On a GRBL built with single-axis homing (`H` in `$I`'s `[OPT:]`)
@@ -233,6 +233,28 @@ homed, to the program's own highest Z), then moves X, then Y, over the program's
 program run: it starts the spindle and lowers Z itself, directly over where it cuts, so nothing is crossed low. A
 program that never says where X and Y start runs as it is.
 
+## Test runs
+
+The Start dialog's **Run** choice sets how the file runs this time. The file and work zero are never changed: the
+program is rewritten line by line as it's sent, so a stop leaves nothing to undo.
+
+- **Cut**: as planned.
+- **Test cut**: give a Z it may not go below (say Z -0.5). Every move deeper than that runs at that Z instead. Use it
+  to check a first pass on scrap, or a job's placement, with a shallow cut.
+- **Air cut**: every Z in the program is raised (10 mm by default), and the spindle is left off unless you untick it.
+  The cutter follows the whole path in the air, so you can see where and how the job will run. The travel check uses
+  the raised heights, so a Z zero close to the top of travel may refuse it.
+- **Check**: GRBL's check mode (`$C`). GRBL reads every line and moves nothing; the Job panel then lists every line it
+  refused (not just the first). Leaving check mode resets GRBL, which keeps the position and homing.
+
+A test run shows a **TEST RUN** badge in the Job panel, and **Resume** carries it on. A test run is one file (Start
+next asks again). SwarfGRBL refuses to rewrite programs it can't follow safely: probing (G38), work offsets set in the
+program (G10, G92), relative Z before any absolute Z, and arcs in the XZ/YZ plane that the limit would change.
+A depth limit below the program's deepest cut is refused too, because it would change nothing.
+
+**Trace outline** (in the Start dialog) moves around the file's cut extents with the spindle off, at the program's
+top or the safe Z, whichever is higher. It shows where the job sits on the stock before you commit.
+
 ## Start-up checks
 
 Each time the controller connects, the app reads its settings and compares them with the values the FoxAlien was set up with:
@@ -267,11 +289,37 @@ machine moves until you let go. The Mac you're holding it on renews the jog ever
 cancels it if 0.6 s pass without a renewal, so a dropped link, a hidden window or a lost key-up can't leave it
 running. Once homed it runs to the end of travel and stops there; before homing it moves at most the largest step.
 
+## Changing controller settings
+
+The **Settings** tab beside Console and Macros lists every `$` setting the controller reported, with its name and unit.
+A value that differs from the FoxAlien's expected one is gold, with what it should be. Type a new value and press
+Return (or **Set**). SwarfGRBL checks it before sending: a number, 1 or 0 for on/off settings, a whole number up to
+255 for masks, no zero steps/mm, rate or acceleration. Settings that change homing, limits, steps/mm or travel ($5,
+$20–$23, $27, $100–$102, $130–$132) ask first; home again after changing one. The table is read-only while a job runs,
+and re-reads `$$` after every change.
+
 ## Macro buttons
 
 In **Macros**, edit a macro and tick **Show as a button in the Position panel**: it gets a button under **Probe…**,
 enabled when the machine is idle and no job is running. The default **Park** macro (cutter to the back corner, out
 of the way of the work area) is pinned already. Pinned macros sync between the Macs like the rest.
+
+## Garage mode
+
+**View ▸ Garage Mode** (⌃⌘G) is for standing at the machine: the window goes full screen and shows the position in
+big numbers, the jog pad, the job controls, the toolpath and progress, all with bigger buttons. The library, console
+and tools are hidden; pick the file from the menu at the top right (files run lately, then the newest added). The
+screen stays on for as long as garage mode is open. Every dialog and check is the same as in the normal window.
+**Leave garage mode** (or ⌃⌘G again) goes back, and out of full screen if garage mode put it there. Each Mac
+remembers its own choice, so the garage Mac can open straight into it.
+
+## Job history
+
+**Tools ▸ History** lists every run, newest first, from both Macs: when it ended, the file (and its group), how long
+it ran without pauses, and how it ended: **Done**, **Stopped**, **Paused**, **Failed** or **Checked**. A test run
+shows its mode. A run that didn't finish shows the line it stopped on, and a resume shows the line it started from.
+The top line totals the finished cuts and their cutting time. Click a run to select its file, if it's still in the
+library. The Mac with the machine keeps the record, and the history syncs with the library.
 
 ## Notifications
 
@@ -302,6 +350,10 @@ the files after the first then run without asking again.
 - **Hold** in the top bar is GRBL's plain feed hold: the motion stops with the spindle still running and Z where it is.
   The Job panel then offers **Stop spindle**, and **Resume** spins it back up, waits for it, and carries on.
 - To move the cutter away after a Hold (clear chips, free a part, change a broken bit), press **Stop**. The job remembers the line the cutter was on, which is earlier than the line count because GRBL queues moves ahead.
+  Stock GRBL doesn't say which line it's running, so that line is worked out from the replies and GRBL's queue, and
+  can be a line or two early (re-cutting, never skipping). Firmware built with line numbers (`N` in `$I`'s `[OPT:]`)
+  does say: SwarfGRBL then numbers each line as it sends it and uses GRBL's `Ln:`, and the console logs "Line numbers
+  on" at the start of a job. The FoxAlien's firmware (`[OPT:VZ,…]`) isn't built that way.
 - When you are ready, use **Resume from line…** in the Job panel. It shows the program around that line, and you can go back a line or two if unsure. It then:
   1. restores the program's modes (units, distance mode, plane, work offset);
   2. lifts straight up to the top of Z travel (if the machine isn't homed, to the program's own highest Z; it never

@@ -1,5 +1,5 @@
-// The tools panel: the console (what was sent and received, MDI with history) and macros (run, add,
-// edit, delete), as 1.0's Console.tsx.
+// The tools panel: the console (what was sent and received, MDI with history), macros (run, add, edit, delete),
+// the controller's settings and the job history.
 
 import SGCore
 import SGNet
@@ -14,9 +14,16 @@ struct ToolsPanel: View {
             Picker("", selection: $tab) {
                 Text("Console").tag(0)
                 Text("Macros").tag(1)
+                Text("Settings").tag(2)
+                Text("History").tag(3)
             }
             .pickerStyle(.segmented).labelsHidden()
-            if tab == 0 { ConsoleView(s: s) } else { MacrosView(s: s) }
+            switch tab {
+            case 0: ConsoleView(s: s)
+            case 1: MacrosView(s: s)
+            case 2: GrblSettingsView(s: s)
+            default: HistoryView(s: s)
+            }
         }
     }
 }

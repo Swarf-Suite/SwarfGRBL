@@ -263,9 +263,9 @@ func until(_ ms: Int = 20000, _ cond: () async -> Bool) async -> Bool {
         var lib = try await box.open()
         try await lib.saveMacro(Macro(id: "mine", name: "Mine", gcode: "G0 X0"))
         await lib.close()
-        // Back to a version 2 database: no pinned column.
+        // Back to a version 2 database: no pinned column, no job history.
         let db = try Database(path: box.data.appending(path: "library.sqlite").path)
-        try db.exec("ALTER TABLE macros DROP COLUMN pinned; PRAGMA user_version = 2;")
+        try db.exec("ALTER TABLE macros DROP COLUMN pinned; DROP TABLE history; PRAGMA user_version = 2;")
         lib = try await box.open()
         let m = await lib.macros()
         #expect(m.first { $0.id == "park" }?.pinned == true)

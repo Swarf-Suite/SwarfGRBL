@@ -131,6 +131,19 @@ public struct JobGroup: Codable, Equatable, Sendable {
     }
 }
 
+/// A line GRBL refused in check mode.
+public struct CheckError: Codable, Equatable, Sendable {
+    /// 0-based source line.
+    public var line: Int
+    public var text: String
+    public var message: String
+    public init(line: Int, text: String, message: String) {
+        self.line = line
+        self.text = text
+        self.message = message
+    }
+}
+
 public struct JobState: Codable, Equatable, Sendable {
     public var status: JobStatus = .idle
     public var fileId: String?
@@ -166,6 +179,10 @@ public struct JobState: Codable, Equatable, Sendable {
     public var startSeconds: Double?
     /// Waiting for a bit change: the machine's work Z offset when the file finished, to tell whether Z was set again.
     public var zOffsetAtEnd: Double?
+    /// A test run (limit depth, air cut, check mode); nil for a normal cut.
+    public var mode: RunMode?
+    /// Check mode: GRBL's error for each line it refused.
+    public var checkErrors: [CheckError]?
 
     public init() {}
 
@@ -465,11 +482,14 @@ public enum Command: Equatable, Sendable {
     case runMacro(id: String)
     /// `group`: run the rest of the file's group after it. `fromLine`: resume from this stream line.
     /// `spindleOff`: the user confirmed running a program that cuts with the spindle off (see `spindleOffCut`).
-    case start(fileId: String, group: Bool?, fromLine: Int?, spindleOff: Bool? = nil)
+    /// `mode`: a test run (limit depth, air cut, check mode); nil for a normal cut.
+    case start(fileId: String, group: Bool?, fromLine: Int?, spindleOff: Bool? = nil, mode: RunMode? = nil)
     case spindleStop
     /// `zSet`: the user confirmed that Z is right for the new bit although it hasn't been probed or zeroed since the
     /// last file (a tool length setter, or a collet stop). Without it, a bit change on the old bit's Z is refused.
-    case startNext(zSet: Bool? = nil)
+    case startNext(zSet: Bool? = nil, mode: RunMode? = nil)
+    /// Move around the file's cut extents at a safe height (spindle off), to check where it sits on the stock.
+    case traceOutline(fileId: String)
     /// Probe Z with the configured device (the plate, or the block front side up). Kept for scripts and older peers.
     case probeZ
     /// A probe cycle with the plate or the XYZ block: Z, X, Y or several.
@@ -477,6 +497,8 @@ public enum Command: Equatable, Sendable {
     case stop
     case override(kind: OverrideKind, action: OverrideAction)
     case refreshSettings
+    /// Change one `$` setting (`$<setting>=<value>`), then read them all back.
+    case setSetting(setting: Int, value: String)
     case clearJob
     // Library
     case deleteFile(fileId: String)
@@ -514,11 +536,13 @@ public enum Command: Equatable, Sendable {
         case .start: "start"
         case .spindleStop: "spindleStop"
         case .startNext: "startNext"
+        case .traceOutline: "traceOutline"
         case .probeZ: "probeZ"
         case .probe: "probe"
         case .stop: "stop"
         case .override: "override"
         case .refreshSettings: "refreshSettings"
+        case .setSetting: "setSetting"
         case .clearJob: "clearJob"
         case .deleteFile: "deleteFile"
         case .renameFile: "renameFile"
@@ -541,13 +565,13 @@ public enum Command: Equatable, Sendable {
 
     /// Commands that move the machine.
     public var movesMachine: Bool {
-        ["start", "startNext", "jog", "jogHold", "home", "homeAxis", "goToZero", "mdi", "runMacro", "probeZ", "probe"].contains(type)
+        ["start", "startNext", "traceOutline", "jog", "jogHold", "home", "homeAxis", "goToZero", "mdi", "runMacro", "probeZ", "probe"].contains(type)
     }
 }
 
 extension Command: Codable {
     private enum Key: String, CodingKey {
-        case type, port, x, y, z, feed, zSet, axes, axis, line, id, fileId, group, fromLine, spindleOff, kind, action, name, folder, path, to, macro, config, target, request
+        case type, port, x, y, z, feed, zSet, mode, axes, axis, line, id, fileId, group, fromLine, spindleOff, setting, value, kind, action, name, folder, path, to, macro, config, target, request
     }
 
     public init(from decoder: Decoder) throws {
@@ -582,15 +606,19 @@ extension Command: Codable {
             self = .start(
                 fileId: try s(.fileId), group: try c.decodeIfPresent(Bool.self, forKey: .group),
                 fromLine: try c.decodeIfPresent(Int.self, forKey: .fromLine),
-                spindleOff: try c.decodeIfPresent(Bool.self, forKey: .spindleOff))
+                spindleOff: try c.decodeIfPresent(Bool.self, forKey: .spindleOff),
+                mode: try c.decodeIfPresent(RunMode.self, forKey: .mode))
         case "spindleStop": self = .spindleStop
-        case "startNext": self = .startNext(zSet: try c.decodeIfPresent(Bool.self, forKey: .zSet))
+        case "startNext":
+            self = .startNext(zSet: try c.decodeIfPresent(Bool.self, forKey: .zSet), mode: try c.decodeIfPresent(RunMode.self, forKey: .mode))
+        case "traceOutline": self = .traceOutline(fileId: try s(.fileId))
         case "probeZ": self = .probeZ
         case "probe": self = .probe(request: try c.decode(ProbeRequest.self, forKey: .request))
         case "stop": self = .stop
         case "override":
             self = .override(kind: try c.decode(OverrideKind.self, forKey: .kind), action: try c.decode(OverrideAction.self, forKey: .action))
         case "refreshSettings": self = .refreshSettings
+        case "setSetting": self = .setSetting(setting: try c.decode(Int.self, forKey: .setting), value: try s(.value))
         case "clearJob": self = .clearJob
         case "deleteFile": self = .deleteFile(fileId: try s(.fileId))
         case "renameFile": self = .renameFile(fileId: try s(.fileId), name: try s(.name))
@@ -622,16 +650,20 @@ extension Command: Codable {
             try c.encode(y, forKey: .y)
             try c.encode(z, forKey: .z)
             try c.encode(feed, forKey: .feed)
-        case .startNext(let zSet): try c.encodeIfPresent(zSet, forKey: .zSet)
+        case .startNext(let zSet, let mode):
+            try c.encodeIfPresent(zSet, forKey: .zSet)
+            try c.encodeIfPresent(mode, forKey: .mode)
+        case .traceOutline(let fileId): try c.encode(fileId, forKey: .fileId)
         case .zero(let axes), .goToZero(let axes): try c.encode(axes, forKey: .axes)
         case .homeAxis(let axis): try c.encode(axis, forKey: .axis)
         case .mdi(let line): try c.encode(line, forKey: .line)
         case .runMacro(let id), .deleteMacro(let id): try c.encode(id, forKey: .id)
-        case .start(let fileId, let group, let fromLine, let spindleOff):
+        case .start(let fileId, let group, let fromLine, let spindleOff, let mode):
             try c.encode(fileId, forKey: .fileId)
             try c.encodeIfPresent(group, forKey: .group)
             try c.encodeIfPresent(fromLine, forKey: .fromLine)
             try c.encodeIfPresent(spindleOff, forKey: .spindleOff)
+            try c.encodeIfPresent(mode, forKey: .mode)
         case .override(let kind, let action):
             try c.encode(kind, forKey: .kind)
             try c.encode(action, forKey: .action)
@@ -650,6 +682,9 @@ extension Command: Codable {
         case .saveConfig(let config): try c.encode(config, forKey: .config)
         case .update(let target): try c.encode(target, forKey: .target)
         case .probe(let request): try c.encode(request, forKey: .request)
+        case .setSetting(let setting, let value):
+            try c.encode(setting, forKey: .setting)
+            try c.encode(value, forKey: .value)
         case .disconnect, .home, .unlock, .reset, .hold, .resume, .jogKeep, .jogCancel, .spindleStop, .probeZ, .stop, .pauseLift,
             .refreshSettings, .clearJob:
             break

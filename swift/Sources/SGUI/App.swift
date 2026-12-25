@@ -97,7 +97,7 @@ struct RootView: View {
             } else if let e = model.launchError {
                 LaunchFailed(error: e)
             } else if let s = model.state {
-                MainWindow(s: s)
+                if model.garage { GarageWindow(s: s) } else { MainWindow(s: s) }
             } else {
                 Starting().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -106,7 +106,11 @@ struct RootView: View {
         .task {
             if model.setup == nil, model.instance == nil, let saved = AppSetup.load() { await model.launch(saved) }
         }
-        .onAppear { keys.install(model) }
+        .onAppear {
+            keys.install(model)
+            // Garage mode left on last time: full screen again once the window is up.
+            if model.garage { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.fullScreen(true) } }
+        }
         .onDisappear { keys.remove() }
     }
 }
@@ -117,7 +121,6 @@ struct MainWindow: View {
     @AppStorage("swarfgrbl.rightWidth") private var rightWidth = 400.0
 
     var body: some View {
-        @Bindable var model = model
         VStack(spacing: 0) {
             TopBar(s: s)
             Banners(s: s)
@@ -157,22 +160,34 @@ struct MainWindow: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.obsidian)
         .foregroundStyle(Color.offwhite)
-        .sheet(isPresented: $model.managerOpen) { LibraryManager(s: s).environment(model) }
-        .sheet(isPresented: $model.conflictsOpen) { ConflictsView().environment(model) }
-        .sheet(item: $model.confirmStart) { req in StartDialog(req: req).environment(model) }
-        .sheet(item: $model.dialog) { d in
-            Group {
-                switch d {
-                case .probe: ProbeDialog()
-                case .resume: ResumeDialog()
-                case .surfacing: SurfacingDialog()
-                case .settings: SettingsView()
-                case .bitChange: BitChangeDialog()
-                case .toolProbe: ProbeDialog(toolChange: true)
+        .modifier(AppSheets(s: s))
+    }
+}
+
+/// The window's sheets and dialogs, the same in the normal layout and garage mode.
+struct AppSheets: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let s: AppState
+
+    func body(content: Content) -> some View {
+        @Bindable var model = model
+        content
+            .sheet(isPresented: $model.managerOpen) { LibraryManager(s: s).environment(model) }
+            .sheet(isPresented: $model.conflictsOpen) { ConflictsView().environment(model) }
+            .sheet(item: $model.confirmStart) { req in StartDialog(req: req).environment(model) }
+            .sheet(item: $model.dialog) { d in
+                Group {
+                    switch d {
+                    case .probe: ProbeDialog()
+                    case .resume: ResumeDialog()
+                    case .surfacing: SurfacingDialog()
+                    case .settings: SettingsView()
+                    case .bitChange: BitChangeDialog()
+                    case .toolProbe: ProbeDialog(toolChange: true)
+                    }
                 }
+                .environment(model)
             }
-            .environment(model)
-        }
     }
 }
 
@@ -374,6 +389,11 @@ struct AppCommands: Commands {
                 .disabled(model.state == nil)
             Button("Show Library in Finder") { model.revealLibrary() }.disabled(model.state == nil)
             Button("Resolve Conflicts…") { model.conflictsOpen = true }.disabled(model.conflicts.isEmpty)
+        }
+        CommandGroup(before: .toolbar) {
+            Toggle("Garage Mode", isOn: Binding(get: { model.garage }, set: { model.garage = $0 }))
+                .keyboardShortcut("g", modifiers: [.command, .control])
+            Divider()
         }
         CommandMenu("Machine") {
             let s = model.state

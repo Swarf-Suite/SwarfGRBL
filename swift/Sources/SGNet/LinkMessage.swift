@@ -114,11 +114,14 @@ public struct AppState: Codable, Sendable, Equatable {
     public var macros: [Macro]
     public var config: MachineConfig
     public var console: [ConsoleLine]
+    /// Recent runs, newest first (from either Mac). Nil from a build without history.
+    public var history: [JobRecord]?
 
     public init(
         link: LinkState, machine: MachineState, job: JobState, library: [LibraryItem], folders: [String], libraryRoot: String?, macros: [Macro],
-        config: MachineConfig, console: [ConsoleLine]
+        config: MachineConfig, console: [ConsoleLine], history: [JobRecord]? = nil
     ) {
+        self.history = history
         self.link = link
         self.machine = machine
         self.job = job

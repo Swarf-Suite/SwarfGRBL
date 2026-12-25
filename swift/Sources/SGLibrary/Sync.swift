@@ -13,7 +13,7 @@
 //   create                  a different file already at that path: a same-path conflict, and
 //                           the arrival is parked (kept, not listed) until it's resolved
 //
-// Folders, macros and the machine config are newest-wins. While a conflict is open each Mac keeps
+// Folders, macros and the machine config are newest-wins. Job history records are written once and only added. While a conflict is open each Mac keeps
 // its own version. Resolving it on either Mac records a "resolve" change carrying the file's whole
 // state, which the other Mac adopts, clearing the conflict there too.
 
@@ -165,6 +165,8 @@ extension Library {
                 case "folder": try applyFolder(c)
                 case "macro": try applyMacro(c)
                 case "config": try applyConfig(c)
+                case "history": try db.run("INSERT OR IGNORE INTO history(id, json, endedAt) VALUES(?,?,?)",
+                    [c.id, c.value, decode(c.value, as: JobRecord.self)?.endedAt ?? 0])
                 default: break
                 }
             }

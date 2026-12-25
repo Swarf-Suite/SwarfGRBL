@@ -42,6 +42,12 @@ struct JobPanel: View {
                 if let e = job.error, job.status == .error {
                     Text(e).font(.system(size: 12)).foregroundStyle(Color.danger)
                 }
+                if let label = job.mode?.label, active || [.done, .stopped, .error].contains(job.status) {
+                    RunModeBadge(label: label).padding(.top, 4)
+                }
+                if let errors = job.checkErrors, job.status == .done {
+                    CheckResults(errors: errors)
+                }
             }
 
             if next != nil, s.nextSameBit {
@@ -196,5 +202,37 @@ struct OverrideRow: View {
             Button("+10") { model.send(.override(kind: kind, action: .plus10)) }.gccButton(.normal, .small)
         }
         .disabled(disabled)
+    }
+}
+
+/// A test run is running (or ran): shallower, in the air, or only checked.
+struct RunModeBadge: View {
+    let label: String
+    var body: some View {
+        Text("TEST RUN · " + label)
+            .font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.warn)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 4).fill(Color.warn.opacity(0.14)))
+    }
+}
+
+/// What GRBL's check mode found.
+struct CheckResults: View {
+    let errors: [CheckError]
+    var body: some View {
+        if errors.isEmpty {
+            Text("✓ GRBL accepted every line").font(.system(size: 12.5)).foregroundStyle(Color.ok).padding(.top, 4)
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("GRBL refuses \(errors.count) line\(errors.count == 1 ? "" : "s"):").font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color.danger)
+                ForEach(Array(errors.prefix(8).enumerated()), id: \.offset) { _, e in
+                    Text("Line \(e.line + 1)  \(e.text)  → \(e.message)").font(.mono).foregroundStyle(Color.offwhite)
+                        .lineLimit(2).textSelection(.enabled)
+                }
+                if errors.count > 8 { Muted("…and \(errors.count - 8) more (all in the console).") }
+            }
+            .padding(.top, 4)
+        }
     }
 }

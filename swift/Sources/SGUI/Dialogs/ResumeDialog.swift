@@ -17,6 +17,9 @@ struct ResumeDialog: View {
     /// Source lines that cut with the spindle off.
     @State private var offCuts: [Int] = []
     @State private var spindleByHand = false
+    /// The resume plan for the line and machine state in `key`, worked out off the main thread (deep in a big file it
+    /// takes a second).
+    @State private var planned: (key: String, result: Result<ResumePlan, Error>)?
 
     var body: some View {
         if let s = model.state { content(s) }
@@ -26,13 +29,12 @@ struct ResumeDialog: View {
         let job = s.job
         let n = Int(line)
         let index = n - 1
-        let plan: Result<ResumePlan, Error>? = text.flatMap { t in
-            guard index >= 1, index < lines.count else { return nil }
-            return Result { try planResume(t, index, ResumeOptions(machine: s.machine, config: s.config)) }
-        }
+        let inRange = text != nil && index >= 1 && index < lines.count
+        let key = planKey(index, s)
+        let plan = inRange && self.planned?.key == key ? self.planned?.result : nil
         let planned = try? plan?.get()
         let offCut = index >= 0 && index < lines.count ? offCuts.first { $0 >= lines[index].source } : nil
-        let blocked = s.notIdleReason ?? (job.fileId == nil ? "No job to resume" : nil) ?? planFailure(plan)
+        let blocked = s.notIdleReason ?? (job.fileId == nil ? "No job to resume" : nil) ?? planFailure(plan, working: inRange)
             ?? (offCut != nil && !spindleByHand ? "The program cuts with the spindle off" : nil)
         return DialogFrame(eyebrow: "Resume job", title: job.fileName ?? "Job", width: 640) {
             if let error { Note(.danger, error) }
@@ -74,6 +76,7 @@ struct ResumeDialog: View {
                 }
                 if !p.state.warnings.isEmpty { Note(.warn, p.state.warnings.joined(separator: ". ") + ".") }
             }
+            if let label = job.mode?.label, job.mode?.isCheck != true { Note(.info, "It resumes as the same test run: \(label).") }
             if let offCut, let name = job.fileName { SpindleOffConfirm(cuts: [(name, offCut)], byHand: $spindleByHand) }
             Muted("Before resuming: the same bit is fitted, nothing is in the way, and work zero hasn't changed. If the machine was switched off or raised an alarm, home it first (work zero is kept).")
             BlockedHint(text: blocked)
@@ -83,7 +86,9 @@ struct ResumeDialog: View {
                 guard let id = job.fileId else { return }
                 busy = true
                 Task {
-                    let ok = await model.run(.start(fileId: id, group: nil, fromLine: index, spindleOff: offCut == nil ? nil : true))
+                    // A test run resumes as the same test (a check always runs the whole file).
+                    let mode = job.mode?.isCheck == true ? nil : job.mode
+                    let ok = await model.run(.start(fileId: id, group: nil, fromLine: index, spindleOff: offCut == nil ? nil : true, mode: mode))
                     busy = false
                     if ok { dismiss() }
                 }
@@ -91,15 +96,29 @@ struct ResumeDialog: View {
             .gccButton(.primary, .large).keyboardShortcut(.defaultAction).disabled(blocked != nil || busy)
         }
         .task(id: job.fileId) { await load(job) }
+        .task(id: inRange ? key : "") {
+            guard inRange, let t = text else { return }
+            if self.planned != nil { try? await Task.sleep(for: .milliseconds(120)) } // let typing settle
+            if Task.isCancelled { return }
+            let opts = ResumeOptions(machine: s.machine, config: s.config)
+            let r = await Task.detached(priority: .userInitiated) { Result { try planResume(t, index, opts) } }.value
+            if !Task.isCancelled { self.planned = (key, r) }
+        }
         .onChange(of: line) { _, v in
             let c = Double(min(max(1, Int(v)), max(1, lines.count)))
             if c != v, !lines.isEmpty { line = c }
         }
     }
 
-    private func planFailure(_ plan: Result<ResumePlan, Error>?) -> String? {
+    /// What the plan depends on: the line, and where the machine is (to the 0.1 mm the moves care about).
+    private func planKey(_ index: Int, _ s: AppState) -> String {
+        let m = s.machine, c = s.config
+        return "\(index)|\(m.homed == true)|\(m.wco)|\((m.wpos[2] * 10).rounded())|\(c.envelope.max[2])|\(c.safeZ)|\(c.jogFeedZ)"
+    }
+
+    private func planFailure(_ plan: Result<ResumePlan, Error>?, working: Bool) -> String? {
         switch plan {
-        case nil: text == nil ? "Loading the file" : "Pick a line from 2 to \(lines.count)"
+        case nil: text == nil ? "Loading the file" : working ? "Working out the moves…" : "Pick a line from 2 to \(lines.count)"
         case .failure(let e): (e as? ResumeError)?.description ?? e.localizedDescription
         case .success: nil
         }

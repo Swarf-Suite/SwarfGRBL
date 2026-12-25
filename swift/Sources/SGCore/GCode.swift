@@ -490,6 +490,23 @@ public struct StreamLine: Equatable, Sendable {
 }
 
 /// The lines a sender actually streams, with the source line each came from.
+/// GRBL refuses `N` numbers at or above this.
+public let maxLineNumber = 9_999_999
+
+/// A cleaned line with GRBL line number `n` in front (any `N` word it had is replaced), so status reports' `Ln:` say
+/// which line is running. `$` commands and lines with nothing to run are left alone.
+public func numberedLine(_ clean: String, _ n: Int) -> String {
+    var body = Substring(clean)
+    if body.first == "N" {
+        body = body.dropFirst().drop { $0.isNumber || $0 == "." }
+    }
+    // The file's own numbers come off either way, so every `Ln:` is one of ours.
+    guard let first = body.first, first != "$", first != "%", n > 0, n <= maxLineNumber else { return clean.first == "N" ? String(body) : clean }
+    let out = "N\(n)" + body
+    // GRBL's line buffer is 80 characters: don't push a line past what it already was.
+    return out.utf8.count <= max(clean.utf8.count, 70) ? out : String(body)
+}
+
 public func streamableLines(_ text: String) -> [StreamLine] {
     var out: [StreamLine] = []
     for (i, raw) in splitLines(text).enumerated() {
