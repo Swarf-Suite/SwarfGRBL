@@ -155,7 +155,7 @@ at the top level. Re-sending a file with the same name replaces it, and the old 
 | Area | What's there |
 |---|---|
 | Top bar | Hub, agent and machine status, who sent the last command, Home, Unlock, and big Hold / Stop buttons. Banners below it for alarms, settings checks, updates and conflicts |
-| Left | Position readout (work and machine), zero, go to zero and home per axis, zero XY / Z, an amber **Go to XY0** and a red **Go to XYZ0** (which asks first, saying where the file expects Z zero), the big green **Probe** button for the touch plate or XYZ block, jog pad with step and feed presets (arrow keys and Page Up / Down also jog) |
+| Left | Position readout (work and machine), zero, go to zero and home per axis, zero XY / Z, an amber **Go to XY0** and a red **Go to XYZ0** (which asks first, saying where the file expects Z zero), the big green **Probe** button for the touch plate or XYZ block, jog pad with step and feed presets or **Hold** (arrow keys and Page Up / Down also jog), and buttons for pinned macros |
 | Centre | 3D toolpath: remaining cuts in steel, finished cuts in gold, live tool position, work zero and machine envelope. Progress bar with %, line count, elapsed time and time left |
 | Right | Job controls (including running a file group in order, with a bit-change stop between files) and feed / spindle / rapid overrides, the file library, console with manual G-code entry, and macros |
 
@@ -218,6 +218,14 @@ changed: probe Z**. That opens the probe dialog (Z only, plate or block) with jo
 closes the dialog and leaves the same steps in the Job panel. All
 the files are copied to the machine Mac before the first one starts, so a Wi-Fi dropout can't strand the group.
 
+The app reads each file's bit from its header: a single tool line such as `(T1: 6 mm flat — Ø6 Flat end mill)`, or
+a `Cutter:` / `Bit:` / `Tool:` comment. (A file listing several tools has no single bit.) It remembers the work Z each
+file ran with. When the next file uses **the same bit**, the stop says **Same bit: no change**: leave the bit in, Z
+stays as probed, and **Start next…** runs it. When the bit differs (or either file doesn't say), **Start next is
+refused** until Z has been probed or zeroed again since the stop. If you set Z another way (a tool setter, a collet
+stop), tick **Z is right for the new bit** in the Start dialog. The machine Mac checks this too, so a script can't
+skip it.
+
 ## How a job starts
 
 Before the first line of a file, the app lifts the cutter straight up to the top of Z travel (if the machine isn't
@@ -250,9 +258,27 @@ If soft limits are off (`$20=0`), GRBL will drive into a limit switch if asked. 
 
 - **Jogs** stop at the end of travel. A notification says when one was shortened, and a jog that can't move is refused.
 - **Typed commands and macros** are refused, with a notification, if any line would go past the travel. This covers absolute, relative, inch and `G53` moves. The whole batch is checked before any of it is sent.
-- **Jobs** are refused at Start if, from the current work zero, the program would go outside the travel. The usual cause is a Z zero set high enough that the program's safe-Z moves would hit the top switch.
+- **Jobs** are refused at Start if, from the current work zero, the program would go outside the travel. The Start dialog shows how far, in red, and its Start button stays off. The usual cause is a Z zero set high enough that the program's safe-Z moves would hit the top switch.
 
 Until the machine is homed, its position isn't known, so none of this applies. The Jog panel says so.
+
+**Hold to jog.** Pick **Hold** in the Jog panel instead of a step, then press and hold a jog button or arrow key: the
+machine moves until you let go. The Mac you're holding it on renews the jog every 0.15 s, and the machine Mac
+cancels it if 0.6 s pass without a renewal, so a dropped link, a hidden window or a lost key-up can't leave it
+running. Once homed it runs to the end of travel and stops there; before homing it moves at most the largest step.
+
+## Macro buttons
+
+In **Macros**, edit a macro and tick **Show as a button in the Position panel**: it gets a button under **Probe…**,
+enabled when the machine is idle and no job is running. The default **Park** macro (cutter to the back corner, out
+of the way of the work area) is pinned already. Pinned macros sync between the Macs like the rest.
+
+## Notifications
+
+SwarfGRBL posts a macOS notification with a sound when a job finishes, stops for a bit change, pauses on an error or
+alarms, even while it's the app in front. The Dock icon shows a badge: the percentage while a job runs, **Bit** for a
+bit change, **‖** when held or paused, **!** for an alarm or error, and **✓** when a job is done.
+
 
 ## Cutting with the spindle off
 

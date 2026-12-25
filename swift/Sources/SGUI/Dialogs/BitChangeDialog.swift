@@ -16,7 +16,24 @@ struct BitChangeDialog: View {
         let next = s.nextGroupFile
         let nextZ = next.flatMap { n in s.library.first { $0.id == n.id }?.zZero }
         let settled = s.machineReady && s.machine.status == .idle
-        return DialogFrame(eyebrow: next.map { "Bit change · file \($0.index + 1) of \($0.total)" } ?? "Bit change", title: "Change the bit") {
+        if s.nextSameBit, let next {
+            return AnyView(DialogFrame(eyebrow: "File \(next.index + 1) of \(next.total)", title: "Same bit: no change") {
+                Text(s.nextZText ?? "").fixedSize(horizontal: false, vertical: true)
+                if !settled {
+                    Note(.info, s.machineReady ? "Raising Z… (the machine is \(s.machine.status.rawValue))" : "The machine is not connected")
+                }
+            } actions: {
+                Button("Later") { model.dialog = nil }.gccButton().keyboardShortcut(.cancelAction)
+                    .help("Close this. Start next stays in the Job panel")
+                Button("Start next…") {
+                    model.dialog = nil
+                    model.confirmStart = StartRequest(fileId: next.id, next: true)
+                }
+                .gccButton(.primary, .large).keyboardShortcut(.defaultAction)
+                .disabled(!settled).help(settled ? "" : "Wait for Z to stop moving")
+            })
+        }
+        return AnyView(DialogFrame(eyebrow: next.map { "Bit change · file \($0.index + 1) of \($0.total)" } ?? "Bit change", title: "Change the bit") {
             Text("\(s.job.fileName ?? "The last file") is done. Next: \(next?.name ?? "the next file").")
                 .fixedSize(horizontal: false, vertical: true)
             Steps {
@@ -33,6 +50,6 @@ struct BitChangeDialog: View {
             Button("Bit changed: probe Z") { model.dialog = .toolProbe }
                 .gccButton(.primary, .large).keyboardShortcut(.defaultAction)
                 .disabled(!settled).help(settled ? "" : "Wait for Z to stop moving")
-        }
+        })
     }
 }

@@ -350,8 +350,8 @@ public actor Instance {
             await session.disconnect()
         case .start(let fileId, let group, let fromLine, let spindleOff):
             try await startJob(fileId, runGroup: group == true, fromLine: fromLine, spindleOff: spindleOff == true, by: by)
-        case .startNext:
-            try await startNext(by: by)
+        case .startNext(let zSet):
+            try await startNext(zSet: zSet == true, by: by)
         default:
             try await session.command(cmd, by: by)
         }
@@ -408,7 +408,7 @@ public actor Instance {
         if runGroup, let name = item.group {
             let all = await library.items().filter { $0.group == name }.sorted { ($0.groupIndex ?? 0) < ($1.groupIndex ?? 0) }
             if let index = all.firstIndex(where: { $0.id == item.id }), index < all.count - 1 {
-                group = JobGroup(name: name, files: all.map { GroupFile(id: $0.id, name: $0.name) }, index: index)
+                group = JobGroup(name: name, files: all.map { GroupFile(id: $0.id, name: $0.name, bit: $0.bit) }, index: index)
                 files = Array(all[index...])
             }
         }
@@ -417,12 +417,16 @@ public actor Instance {
     }
 
     /// After a bit change: the next file of the group, as it was when the group started.
-    private func startNext(by: String) async throws {
+    private func startNext(zSet: Bool, by: String) async throws {
         let job = await session.job
         guard job.status == .toolchange, var g = job.group, g.index + 1 < g.files.count else {
             throw MachineError("No group is waiting for the next file")
         }
         try await session.checkCanStart()
+        let m = await session.machine
+        if job.nextZ(wcoZ: m.wco[2], lastProbe: m.lastProbe) == .stale, !zSet {
+            throw MachineError("Z hasn't been probed or zeroed since the bit change: work Z is still the last bit's. Probe Z with the new bit first")
+        }
         let next = g.files[g.index + 1]
         guard let item = await library.item(next.id) else { throw MachineError("\(next.name) is no longer in the library") }
         g.index += 1

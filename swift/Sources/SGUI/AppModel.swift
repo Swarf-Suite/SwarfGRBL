@@ -79,6 +79,13 @@ public final class AppModel {
     public var jogStep: Double = UserDefaults.standard.double(forKey: "swarfgrbl.jogStep") {
         didSet { UserDefaults.standard.set(jogStep, forKey: "swarfgrbl.jogStep") }
     }
+    /// Jog buttons and keys move while held (instead of one step per press).
+    public var jogHold: Bool = UserDefaults.standard.bool(forKey: "swarfgrbl.jogHold") {
+        didSet { UserDefaults.standard.set(jogHold, forKey: "swarfgrbl.jogHold") }
+    }
+    /// The held jog running now: its token, so a release that comes before the jog has started still stops it.
+    private var heldJog: Int?
+    private var heldJogCount = 0
     public var jogFeedXY: Double = 0
     public var jogFeedZ: Double = 0
 
@@ -120,7 +127,10 @@ public final class AppModel {
         self.build = build
         // Notifications need an app bundle (not `swift run`).
         notifications = Bundle.main.bundleIdentifier != nil
-        if notifications { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
+        if notifications {
+            UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
     }
 
     public var name: String { setup?.name ?? "This Mac" }
@@ -225,6 +235,7 @@ public final class AppModel {
         }
         noticeChanges(s)
         applyKeepAwake(s)
+        dockBadge(s)
         let first = state == nil
         state = s
         if first { devOpen(s) }
@@ -267,7 +278,9 @@ public final class AppModel {
             switch s.job.status {
             case .done: notify("Job finished", "\(s.job.fileName ?? "The job") is done.")
             case .toolchange:
-                notify("Bit change", "\(s.job.fileName ?? "A file") is done. Fit the next bit and re-probe Z.")
+                notify("Bit change", s.nextSameBit
+                    ? "\(s.job.fileName ?? "A file") is done. The next file uses the same bit: Start next when ready."
+                    : "\(s.job.fileName ?? "A file") is done. Fit the next bit and re-probe Z.")
                 if dialog == nil, confirmStart == nil { dialog = .bitChange }
             case .error: notify("Job stopped", s.job.error ?? "The job stopped with an error.")
             default: break
@@ -276,6 +289,18 @@ public final class AppModel {
             if lastJob == .toolchange, dialog == .bitChange { dialog = nil }
         }
         if let a = s.machine.alarm, a.code != lastAlarm { notify("Alarm \(a.code)", a.message) }
+    }
+
+    /// The Dock icon's badge: how far the job is, or what it's waiting for, so it can be read from across the room.
+    private func dockBadge(_ s: AppState) {
+        let badge: String? =
+            if s.machine.status == .alarm || s.job.status == .error { "!" }
+            else if s.job.status == .toolchange { "Bit" }
+            else if s.job.status == .paused || (s.job.status == .stopped && s.job.lifted == true) { "‖" }
+            else if [.loading, .running, .stopping].contains(s.job.status) { "\(Int(s.job.percent))%" }
+            else if s.job.status == .done { "✓" }
+            else { nil }
+        if NSApp?.dockTile.badgeLabel != badge { NSApp?.dockTile.badgeLabel = badge }
     }
 
     private func notify(_ title: String, _ body: String) {
@@ -309,6 +334,41 @@ public final class AppModel {
         guard state?.canJog == true else { return }
         let s = jogStep
         send(.jog(x: x == 0 ? nil : x * s, y: y == 0 ? nil : y * s, z: z == 0 ? nil : z * s, feed: z != 0 ? jogFeedZ : jogFeedXY))
+    }
+
+    /// Start a jog that runs while `held()` stays true, renewing it on the machine every `jogKeepInterval` (the
+    /// machine stops it on its own if the renewals stop). `releaseJog()` ends it.
+    public func holdJog(_ x: Double, _ y: Double, _ z: Double, held: @escaping @MainActor () -> Bool) {
+        guard state?.canJog == true, heldJog == nil, let instance else { return }
+        heldJogCount += 1
+        let token = heldJogCount
+        heldJog = token
+        let feed = z != 0 ? jogFeedZ : jogFeedXY
+        let by = name
+        Task {
+            do {
+                try await instance.execute(.jogHold(x: x, y: y, z: z, feed: feed), by: by)
+            } catch {
+                if heldJog == token { heldJog = nil }
+                toast(.error, error.localizedDescription)
+                return
+            }
+            await refresh()
+            while heldJog == token, held() {
+                try? await Task.sleep(for: .seconds(jogKeepInterval))
+                guard heldJog == token else { break }
+                try? await instance.execute(.jogKeep, by: by)
+            }
+            // Released (or lost: the key or button is no longer down).
+            if heldJog == token { releaseJog() }
+        }
+    }
+
+    /// End a held jog.
+    public func releaseJog() {
+        guard heldJog != nil else { return }
+        heldJog = nil
+        send(.jogCancel)
     }
 
     /// Add files to the library (into `folder`, "" for the top level).
@@ -506,5 +566,17 @@ public final class AppModel {
     public var jobRunningHere: Bool {
         guard let s = state else { return false }
         return s.link.machineOn == name && (s.jobActive || s.job.status == .toolchange)
+    }
+}
+
+/// Shows SwarfGRBL's notifications (job done, bit change, alarm) with sound even while its window is in front:
+/// the machine may be across the room while the window sits on top.
+final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable {
+    static let shared = NotificationPresenter()
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions
+    {
+        [.banner, .sound, .list]
     }
 }

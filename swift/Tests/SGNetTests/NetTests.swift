@@ -292,6 +292,38 @@ actor Got {
         #expect(await until { await m.agent.session.job.status == .done })
     }
 
+    /// Files of a group that use the same bit share its Z; a file with another bit can't start on the old bit's Z
+    /// unless the user says Z was set another way.
+    @Test func startNextNeedsZSetForANewBit() async throws {
+        let m = Macs()
+        try await m.startHub(machine: .simulator(FakeGrblOptions(speed: 50, homingRequired: false, bootDelayMs: 0)))
+        defer { Task { await m.stop() } }
+        try await m.hub.execute(.connect(port: nil), by: "Design")
+        #expect(await until { let s = await m.hub.state().machine; return s.connection == .connected && s.status == .idle })
+        try await m.hub.execute(.home, by: "Design")
+        #expect(await until { let s = await m.hub.state().machine; return s.homed == true && s.status == .idle })
+        func file(_ bit: String, _ i: Int) async throws -> LibraryItem {
+            let text = "(T1: \(bit))\n" + String(decoding: job(5), as: UTF8.self)
+            return try await m.hub.library.add(Data(text.utf8), AddOptions(name: "\(i).nc", group: "Body", groupIndex: i))
+        }
+        let a = try await file("6 mm flat Ø6", 1)
+        _ = try await file("6 mm flat Ø6", 2)
+        _ = try await file("3 mm ball Ø3", 3)
+        #expect(a.bit?.diameter == 6)
+        try await m.hub.execute(.start(fileId: a.id, group: true, fromLine: nil), by: "Design")
+        #expect(await until(15000) { await m.hub.state().job.status == .toolchange })
+        var s = await m.hub.state()
+        #expect(s.job.nextZ(wcoZ: s.machine.wco[2], lastProbe: s.machine.lastProbe) == .sameBit(probedAt: nil))
+        try await m.hub.execute(.startNext(), by: "Design")
+        #expect(await until(15000) { let j = await m.hub.state().job; return j.status == .toolchange && j.group?.index == 1 })
+        s = await m.hub.state()
+        #expect(s.job.nextZ(wcoZ: s.machine.wco[2], lastProbe: s.machine.lastProbe) == .stale)
+        await #expect(throws: MachineError.self) { try await m.hub.execute(.startNext(), by: "Design") }
+        #expect(await m.hub.state().job.status == .toolchange)
+        try await m.hub.execute(.startNext(zSet: true), by: "Design")
+        #expect(await until(15000) { await m.hub.state().job.status == .done })
+    }
+
     @Test func scriptsOnThisMacCanSendCommands() async throws {
         let m = Macs()
         try await m.startHub(machine: fastSim)

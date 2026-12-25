@@ -437,10 +437,12 @@ private func text(_ s: String) -> Data { Data("G21 G90\n\(s)\nM30".utf8) }
         try await Task.sleep(for: .milliseconds(5))
         try await p.b.saveMacro(Macro(id: "lift-z", name: "Lift more", gcode: "G91 G0 Z20\nG90"))
         try await p.b.deleteMacro("modal")
+        try await p.b.saveMacro(Macro(id: "spindle-off", name: "Spindle off", gcode: "M5", pinned: true))
         try await p.b.saveConfig(MachineConfigPatch(safeZ: 9))
         await p.connect()
         #expect(await p.settled())
         for lib in [p.a!, p.b!] {
+            #expect(await lib.macros().first { $0.id == "spindle-off" }?.pinned == true)
             #expect(await lib.macros().first { $0.id == "lift-z" }?.name == "Lift more")
             #expect(await !lib.macros().contains { $0.id == "modal" })
             #expect(await lib.config().safeZ == 9)

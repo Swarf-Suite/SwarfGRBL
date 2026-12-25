@@ -91,7 +91,7 @@ public struct LibraryChange: Sendable, Equatable {
 
 public let defaultMacros: [Macro] = [
     Macro(id: "lift-z", name: "Lift Z 10 mm", gcode: "G91 G0 Z10\nG90"),
-    Macro(id: "park", name: "Park at back corner", gcode: "G53 G0 Z-2\nG53 G0 X-5 Y-5"),
+    Macro(id: "park", name: "Park at back corner", gcode: "G53 G0 Z-2\nG53 G0 X-5 Y-5", pinned: true),
     Macro(id: "spindle-off", name: "Spindle off", gcode: "M5"),
     Macro(id: "modal", name: "Show modal state", gcode: "$G"),
 ]
@@ -125,7 +125,7 @@ struct DiskRow {
 
 struct Analysis: Codable {
     /// Bumped when the analysis gains something, so cached rows from an older build are worked out again.
-    static let current = 3
+    static let current = 4
     var version: Int?
     var size: Int
     var sourceLines: Int
@@ -135,6 +135,7 @@ struct Analysis: Codable {
     var estSeconds: Double
     var spindleOffCut: Int?
     var zZero: ZZeroReference?
+    var bit: BitInfo?
 }
 
 public actor Library {
@@ -418,14 +419,16 @@ public actor Library {
     // MARK: - Macros and config
 
     public func macros() -> [Macro] {
-        let rows = (try? db.query("SELECT id, name, gcode FROM macros WHERE deleted=0 ORDER BY position")) ?? []
-        return rows.map { Macro(id: $0.string("id")!, name: $0.string("name")!, gcode: $0.string("gcode")!) }
+        let rows = (try? db.query("SELECT id, name, gcode, pinned FROM macros WHERE deleted=0 ORDER BY position")) ?? []
+        return rows.map {
+            Macro(id: $0.string("id")!, name: $0.string("name")!, gcode: $0.string("gcode")!, pinned: $0.int("pinned") == 1 ? true : nil)
+        }
     }
 
     public func saveMacro(_ m: Macro) throws {
         let name = m.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty { throw LibraryError("The macro needs a name") }
-        let macro = Macro(id: m.id.isEmpty ? randomId(8) : m.id, name: name, gcode: m.gcode)
+        let macro = Macro(id: m.id.isEmpty ? randomId(8) : m.id, name: name, gcode: m.gcode, pinned: m.pinned == true ? true : nil)
         try db.transaction { try storeMacro(macro) }
         notify()
     }
@@ -691,9 +694,10 @@ public actor Library {
         let s = try record("macro", m.id, "value", m, base: existing?.string("stamp"))
         try db.run(
             """
-            INSERT INTO macros(id, name, gcode, position, deleted, stamp) VALUES(?,?,?,?,0,?)
-            ON CONFLICT(id) DO UPDATE SET name=excluded.name, gcode=excluded.gcode, deleted=0, stamp=excluded.stamp
-            """, [m.id, m.name, m.gcode, position, s])
+            INSERT INTO macros(id, name, gcode, position, deleted, stamp, pinned) VALUES(?,?,?,?,0,?,?)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name, gcode=excluded.gcode, deleted=0, stamp=excluded.stamp,
+              pinned=excluded.pinned
+            """, [m.id, m.name, m.gcode, position, s, m.pinned == true ? 1 : 0])
     }
 
     func storeConfig(_ c: MachineConfig) throws {
@@ -718,7 +722,7 @@ public actor Library {
         guard a.streamLines > 0 else { return nil }
         let result = Analysis(
             version: Analysis.current, size: data.count, sourceLines: a.sourceLines, streamLines: a.streamLines, bounds: a.bounds,
-            cutBounds: a.cutBounds, estSeconds: a.estSeconds, spindleOffCut: a.spindleOffCut, zZero: a.zZero)
+            cutBounds: a.cutBounds, estSeconds: a.estSeconds, spindleOffCut: a.spindleOffCut, zZero: a.zZero, bit: a.bit)
         try db.run("INSERT OR REPLACE INTO analysis(sha, json) VALUES(?, ?)", [sha, json(result)])
         return result
     }
@@ -728,7 +732,7 @@ public actor Library {
         return LibraryItem(
             id: e.id, name: e.name, folder: e.folder, source: e.source, size: a.size, sha256: e.sha, addedAt: e.addedAt,
             sourceLines: a.sourceLines, streamLines: a.streamLines, bounds: a.bounds, cutBounds: a.cutBounds,
-            estSeconds: a.estSeconds, group: e.group, groupIndex: e.groupIndex, spindleOffCut: a.spindleOffCut, zZero: a.zZero)
+            estSeconds: a.estSeconds, group: e.group, groupIndex: e.groupIndex, spindleOffCut: a.spindleOffCut, zZero: a.zZero, bit: a.bit)
     }
 
     func gcBlobs() {
@@ -797,6 +801,17 @@ func migrate(_ db: Database) throws {
                 ALTER TABLE conflicts ADD COLUMN otherId TEXT;
                 ALTER TABLE conflicts ADD COLUMN sha TEXT;
                 PRAGMA user_version = 2;
+                """)
+        }
+    }
+    if db.userVersion < 3 {
+        // Macros shown as buttons in the Position panel. The built-in park macro starts as one, unless it was edited.
+        try db.transaction {
+            try db.exec(
+                """
+                ALTER TABLE macros ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+                UPDATE macros SET pinned=1 WHERE id='park' AND stamp LIKE '0000000000000000-%';
+                PRAGMA user_version = 3;
                 """)
         }
     }

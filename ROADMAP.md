@@ -85,21 +85,10 @@ KerfLine was already taken, so the apps are now a family under the
   the command-line tool (`swarfgrbl-cli`), library folder (`~/Documents/SwarfGRBL`), inbox, data folder, `swarfgrbl.*`
   settings and the Bonjour names (`_swarfgrbl._tcp`). The first launch moves the old folders and settings across, and
   a build from git replaces `GCode Controller 2.0.app` (old copy to the Trash).
-- ⬜ Both Macs on SwarfGRBL (they must update together: the link's Bonjour name changed).
 - ⬜ SwarfEngrave sends to the hub the same way SwarfPath does (`POST /api/jobs`, `X-Source: SwarfEngrave`); see its
   [roadmap](https://github.com/Swarf-Suite/SwarfEngrave/blob/main/ROADMAP.md).
 
 ## Next up
-
-### Machine bring-up (when the machine arrives)
-- ⬜ Confirm the firmware with `$I` (GRBL 1.1 or a FoxAlien variant) and the RX buffer size it reports.
-- ⬜ Read `$$` and set the machine travel from `$130`–`$132` (there's a **Read from GRBL** button in Settings).
-- ⬜ Confirm the homing corner (`$23`) and draw the envelope in the right place. Today the envelope assumes
-  GRBL's default (machine 0,0,0 at back-right-top).
-- ⬜ Check spindle control: `M3 S…` against `$30`/`$31` with the 1.5 kW VFD.
-- ⬜ Test Probe Z on the real plate: the probe pin (`Pn:P`) lights when the plate touches the bit, and a
-  probe that misses raises ALARM 5.
-- ⬜ First air cut of `samples/test-square.nc` with Z zeroed 20 mm above the stock.
 
 ### Workflow features (from UGS and WorkBee)
 - ✅ **Progress by time, not lines.** The % and time left follow the line the machine is cutting (not the
@@ -113,12 +102,17 @@ KerfLine was already taken, so the apps are now a family under the
     the values in Settings ▸ XYZ block measurements.
   - ⬜ Check on the machine: the side touches land on bare aluminium (the black anodising may not conduct), each corner
     zeroes where expected (cut a shallow mark at X0 Y0 and measure), and Z matches the plate within 0.05 mm.
-- ⬜ Remember the probe result per group, and warn on Start next if Z wasn't re-probed after the bit change.
-- ⬜ **Continuous jog:** hold a button or key to jog, release to stop (`$J=` plus jog cancel).
+- ✅ **Remember Z per file in a group.** Each file's bit is read from its header (a single `T1:` line or a
+  `Cutter:`/`Bit:` comment). When the next file uses the same bit the bit-change stop says so: leave it in, Z stays as
+  probed. With another bit, **Start next is refused** until Z is probed or zeroed again, unless "Z is right for the new
+  bit" is ticked (for a tool setter or a collet stop). Checked on the hub too, so scripts can't skip it.
+- ✅ **Continuous jog (Hold):** hold a jog button or arrow key to move, release to stop (`$J=` plus jog cancel).
+  The Mac holding the button renews it every 0.15 s; if the renewals stop for 0.6 s (Wi-Fi drop, app hidden) the
+  machine cancels the jog itself. Homed, it runs to the end of travel and no further.
 - ✅ **Resume from line N** after a stop, with a safe preamble (modes, safe Z, XY, spindle on and spin-up, then down). Defaults to the line the cutter was on. Spindle stop/start while held. **Pause** stops at the current line and raises Z to the top (GRBL can't move in a feed hold, and the FoxAlien's firmware has no parking); Resume carries on from that line.
 - ⬜ **Check mode** (`$C`) dry run, which streams the file through GRBL's parser without moving, to catch
   errors before cutting.
-- ⬜ **Block a start** when the toolpath goes outside the machine travel. Today the UI only warns.
+- ✅ **Block a start** when the toolpath goes outside the machine travel (homed): the Start dialog won't start it.
 - ⬜ **Settings editor:** change `$` settings from the table instead of typing them in the console.
 
 ### Visualizer
@@ -132,7 +126,10 @@ KerfLine was already taken, so the apps are now a family under the
 ### Comfort and safety
 - ✅ Home X, Y or Z on its own (`$HX`… where the firmware has it, else back to the last full home's position).
 - ✅ **Go to XYZ0** asks first, naming where the file expects Z zero (spoilboard or top of the material).
-- ⬜ macOS notification and sound when a job finishes, pauses on an error or alarms.
+- ✅ macOS notification and sound when a job finishes, needs a bit change, pauses on an error or alarms (also while
+  SwarfGRBL is in front), and a Dock badge: N% running, Bit, ‖ held, ! alarm or error, ✓ done.
+- ✅ **Macro buttons:** pin a macro ("Show as a button in the Position panel") to get a button under Probe…. The
+  default Park macro is pinned.
 - ⬜ Touch-friendly "garage mode": bigger buttons, full screen, wake lock so the display stays on.
 - ⬜ Job history: what ran, when, how long, who started it, and how it ended.
 - ✅ Warn when hub and agent versions differ (2.0's update banner).

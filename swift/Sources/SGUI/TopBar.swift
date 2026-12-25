@@ -135,6 +135,9 @@ struct Banners: View {
 
     private var bitChangeText: String {
         guard let n = s.nextGroupFile else { return "Group finished." }
+        if s.nextSameBit {
+            return "\(s.job.fileName ?? "") is done. \(n.name) (\(n.index + 1) of \(n.total)) uses the same bit: start it when ready."
+        }
         return "Bit change: \(s.job.fileName ?? "") is done. Fit the bit for \(n.name) (\(n.index + 1) of \(n.total)), re-probe Z, then start it."
     }
 }

@@ -103,6 +103,32 @@ func dims(_ f: LibraryItem) -> String {
     return "\(fixed(d.x, 0))×\(fixed(d.y, 0))×\(fixed(d.z, 1))"
 }
 
+extension AppState {
+    /// For a group waiting for its next file: whether work Z is right for it (see `JobState.nextZ`).
+    public var nextZ: NextZ? { job.nextZ(wcoZ: machine.wco[2], lastProbe: machine.lastProbe) }
+
+    /// The next file uses the same bit as the one that just ran, and Z hasn't been touched: no bit change needed.
+    public var nextSameBit: Bool { if case .sameBit = nextZ { true } else { false } }
+
+    /// One line on where Z stands for the next file of a group.
+    public var nextZText: String? {
+        guard let z = nextZ, let g = job.group else { return nil }
+        let done = g.files[g.index], next = g.files[g.index + 1]
+        switch z {
+        case .sameBit(let at):
+            return "\(next.name) uses the same bit as \(done.name) (\(done.bit?.label ?? "")): leave it in, and Z stays as "
+                + (at.map { "probed \(ago($0))." } ?? "it was set for that file.")
+        case .reset:
+            return "Z has been set again since \(done.name) finished."
+        case .stale:
+            let why = next.bit == nil || done.bit == nil
+                ? "The files don't say which bit they use, so"
+                : "\(next.name) uses another bit (\(next.bit!.label)), so"
+            return "\(why) work Z is still the last bit's. Probe Z with the new bit before starting."
+        }
+    }
+}
+
 func ago(_ ms: Double, now: Double = nowMs()) -> String {
     let s = (now - ms) / 1000
     if s < 60 { return "just now" }

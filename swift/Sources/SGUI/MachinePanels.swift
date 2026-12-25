@@ -63,6 +63,19 @@ struct DroPanel: View {
                 }
                 .gccButton(.go, .large).wide().padding(.top, 4)
                 .disabled(!s.machineReady || s.jobActive).help(s.config.probe.device == .block ? "Set X, Y and Z zero with the XYZ block" : "Set Z zero with the touch plate")
+                let pinned = s.macros.filter { $0.pinned == true }
+                if !pinned.isEmpty {
+                    // Macros marked "Show as a button" in the macro editor (Console → Macros).
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: pinned.count == 1 ? 1 : 2), spacing: 6) {
+                        ForEach(pinned) { m in
+                            Button { model.send(.runMacro(id: m.id)) } label: {
+                                Text(m.name).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity)
+                            }
+                            .gccButton().wide().help(m.gcode)
+                        }
+                    }
+                    .disabled(!(s.machineReady && !s.jobActive && s.machine.status == .idle))
+                }
                 HStack {
                     Text("Feed \(Int(s.machine.feed))").monospaced()
                     Spacer()
@@ -132,7 +145,7 @@ struct JogPanel: View {
                 }
                 GridRow {
                     jogButton("X−", -1, 0, 0)
-                    Text("\(fixed(model.jogStep, model.jogStep < 1 ? 1 : 0)) mm").font(.mono).foregroundStyle(Color.steel).wide()
+                    Text(model.jogHold ? "hold" : "\(fixed(model.jogStep, model.jogStep < 1 ? 1 : 0)) mm").font(.mono).foregroundStyle(Color.steel).wide()
                     jogButton("X+", 1, 0, 0)
                     Color.clear.frame(width: 4)
                     Button("■") { model.send(.jogCancel) }.gccButton(.ghost).wide().disabled(!s.machineReady).help("Cancel jog (Esc)")
@@ -149,8 +162,16 @@ struct JogPanel: View {
             Eyebrow("Step (mm)").padding(.top, 4)
             HStack(spacing: 6) {
                 ForEach(s.config.jogSteps, id: \.self) { v in
-                    Button(fixed(v, v < 1 ? 1 : 0)) { model.jogStep = v }.gccButton(.normal, .small, active: v == model.jogStep)
+                    Button(fixed(v, v < 1 ? 1 : 0)) {
+                        model.jogStep = v
+                        model.jogHold = false
+                    }
+                    .gccButton(.normal, .small, active: !model.jogHold && v == model.jogStep)
                 }
+                Button("Hold") { model.jogHold = true }.gccButton(.normal, .small, active: model.jogHold)
+                    .help(s.machine.homed == true
+                        ? "Move while a button or key is held, up to the end of travel; let go to stop"
+                        : "Move while a button or key is held; let go to stop. Not homed: at most \(fixed(s.config.jogSteps.max() ?? 50, 0)) mm a press")
             }
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -166,10 +187,33 @@ struct JogPanel: View {
     }
 
     private func jogButton(_ label: String, _ x: Double, _ y: Double, _ z: Double) -> some View {
-        Button(label) { model.jog(x, y, z) }
+        JogButton(label: label, dir: (x, y, z))
+    }
+}
+
+/// A jog button: one step per click, or (in Hold mode) moving from press to release.
+private struct JogButton: View {
+    @Environment(AppModel.self) private var model
+    let label: String
+    let dir: (Double, Double, Double)
+    @State private var pressed = false
+
+    var body: some View {
+        Button(label) { if !model.jogHold { model.jog(dir.0, dir.1, dir.2) } }
             .gccButton()
             .font(.system(size: 14, weight: .semibold))
             .wide()
+            .simultaneousGesture(DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard model.jogHold, !pressed else { return }
+                    pressed = true
+                    model.holdJog(dir.0, dir.1, dir.2) { NSEvent.pressedMouseButtons & 1 != 0 }
+                }
+                .onEnded { _ in
+                    guard pressed else { return }
+                    pressed = false
+                    model.releaseJog()
+                })
     }
 }
 
@@ -177,25 +221,45 @@ struct JogPanel: View {
 @MainActor
 final class JogKeys {
     private var monitor: Any?
+    private var upMonitor: Any?
+    private var resign: (any NSObjectProtocol)?
 
     func install(_ model: AppModel) {
         guard monitor == nil else { return }
+        upMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak model] e in
+            if let model, model.jogHold, JogKeys.direction(e.keyCode) != nil { model.releaseJog() }
+            return e
+        }
+        resign = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak model] _ in
+            MainActor.assumeIsolated { model?.releaseJog() }
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak model] e in
             guard let model, JogKeys.wantsKey(e) else { return e }
             if e.keyCode == 53 {  // Escape
                 guard model.state?.machineReady == true, model.state?.machine.status == .jog else { return e }
+                model.releaseJog()
                 model.send(.jogCancel)
                 return nil
             }
             guard let d = JogKeys.direction(e.keyCode) else { return e }
-            if !e.isARepeat { model.jog(d.0, d.1, d.2) }
+            if e.isARepeat { return nil }
+            if model.jogHold {
+                let code = CGKeyCode(e.keyCode)
+                model.holdJog(d.0, d.1, d.2) { CGEventSource.keyState(.combinedSessionState, key: code) }
+            } else {
+                model.jog(d.0, d.1, d.2)
+            }
             return nil
         }
     }
 
     func remove() {
         if let monitor { NSEvent.removeMonitor(monitor) }
+        if let upMonitor { NSEvent.removeMonitor(upMonitor) }
+        if let resign { NotificationCenter.default.removeObserver(resign) }
         monitor = nil
+        upMonitor = nil
+        resign = nil
     }
 
     static func direction(_ keyCode: UInt16) -> (Double, Double, Double)? {

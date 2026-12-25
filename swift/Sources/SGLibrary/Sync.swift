@@ -340,9 +340,10 @@ extension Library {
                 : db.query("SELECT position FROM macros WHERE id=?", [c.id]).first?.int("position") ?? 0
             try db.run(
                 """
-                INSERT INTO macros(id, name, gcode, position, deleted, stamp) VALUES(?,?,?,?,0,?)
-                ON CONFLICT(id) DO UPDATE SET name=excluded.name, gcode=excluded.gcode, deleted=0, stamp=excluded.stamp
-                """, [m.id, m.name, m.gcode, position, s])
+                INSERT INTO macros(id, name, gcode, position, deleted, stamp, pinned) VALUES(?,?,?,?,0,?,?)
+                ON CONFLICT(id) DO UPDATE SET name=excluded.name, gcode=excluded.gcode, deleted=0, stamp=excluded.stamp,
+                  pinned=excluded.pinned
+                """, [m.id, m.name, m.gcode, position, s, m.pinned == true ? 1 : 0])
         }
     }
 

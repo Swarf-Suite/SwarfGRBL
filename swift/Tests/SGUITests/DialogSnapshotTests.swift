@@ -78,6 +78,34 @@ import Testing
         try render("bitchange", BitChangeDialog(), m)
     }
 
+    /// Files with the same bit: no change. Then another bit, Z not set again: Start next is held back.
+    @Test func groupBits() async throws {
+        let m = model()
+        var s = try #require(m.state)
+        let six = BitInfo(label: "T1: 6 mm flat — Ø6 Flat end mill", diameter: 6)
+        s.job.status = .toolchange
+        s.job.finishedAt = 1000
+        s.job.zOffsetAtEnd = s.machine.wco[2]
+        s.job.group = JobGroup(name: "Body", files: [
+            GroupFile(id: "a", name: "body-pocket.nc", bit: six, zOffset: -30, zProbedAt: nowMs() - 600_000),
+            GroupFile(id: "b", name: "body-profile.nc", bit: six),
+        ], index: 0)
+        s.macros = [Macro(id: "park", name: "Park at back corner", gcode: "G53 G0 Z-2", pinned: true),
+                    Macro(id: "lift", name: "Lift Z 10 mm", gcode: "G91 G0 Z10", pinned: true)]
+        m.state = s
+        try render("bitchange-samebit", BitChangeDialog(), m)
+        try render("start-next-samebit", StartDialog(req: StartRequest(fileId: "b", next: true)), m)
+        try render("position-pinned", DroPanel(s: s).frame(width: 330), m)
+        s.job.group!.files[1].bit = BitInfo(label: "T1: 3 mm ball — Ø3 Ball end mill", diameter: 3)
+        m.state = s
+        try render("start-next-stale", StartDialog(req: StartRequest(fileId: "b", next: true)), m)
+        // A program past the end of travel from this work zero.
+        s.job = JobState()
+        s.machine.wco = Vec3(-10, -10, -30)
+        m.state = s
+        try render("start-overrun", StartDialog(req: StartRequest(fileId: "a", next: false)), m)
+    }
+
     @Test func dialogs() async throws {
         let m = model()
         try render("start", StartDialog(req: StartRequest(fileId: "a", next: false)), m)

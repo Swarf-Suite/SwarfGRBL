@@ -44,7 +44,16 @@ struct JobPanel: View {
                 }
             }
 
-            if next != nil {
+            if next != nil, s.nextSameBit {
+                Text(s.nextZText ?? "").font(.system(size: 12.5)).foregroundStyle(Color.offwhite)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button("Start next") { model.confirmStart = StartRequest(fileId: next!.id, next: true) }
+                        .gccButton(.primary, .large).wide().disabled(!idle)
+                    Button("End group") { model.send(.clearJob) }.gccButton(.normal, .large).wide()
+                        .help("Stop here and skip the remaining files")
+                }
+            } else if next != nil {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("1. The spindle is off. Fit the bit for this file.")
                     HStack {

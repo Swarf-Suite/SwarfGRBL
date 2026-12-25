@@ -343,6 +343,8 @@ public struct ProgramAnalysis: Sendable {
     public var spindleOffCut: Int?
     /// Where the header says Z zero is taken, if it says (`zZeroReference`).
     public var zZero: ZZeroReference?
+    /// The bit the header names, if it names one (`bitInfo`).
+    public var bit: BitInfo?
 }
 
 /// Split on \r\n, \r or \n, keeping empty lines (so indexes match the file's lines).
@@ -415,7 +417,7 @@ public func analyzeProgram(_ text: String, options: InterpreterOptions = .init()
     return ProgramAnalysis(
         sourceLines: lines.count, streamLines: streamLines, segments: segments, bounds: bounds, cutBounds: cutBounds,
         estSeconds: est, feedDistance: feedDistance, rapidDistance: rapidDistance, usesSpindle: usesSpindle,
-        spindleOffCut: spindleOffCut, zZero: zZeroReference(text))
+        spindleOffCut: spindleOffCut, zZero: zZeroReference(text), bit: bitInfo(text))
 }
 
 /// 0-based source line of the first feed move at or after source line `from` made with the spindle off: the

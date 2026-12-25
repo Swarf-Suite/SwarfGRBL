@@ -152,6 +152,62 @@ func program() -> String {
         await r.done()
     }
 
+    @Test func aGroupRemembersEachFilesWorkZ() async throws {
+        let r = try await Rig.make(Rig.sim(speed: 50), config: .defaults)
+        try await r.command(.home)
+        try await until { await r.idle() }
+        try await r.command(.jog(x: -100, y: -100, z: -40, feed: 6000))
+        try await until { let m = await r.machine; return m.mpos[2] == -40 && m.status == .idle }
+        try await r.command(.zero(axes: [.X, .Y, .Z]))
+        try await until { await r.machine.wco[2] == -40 }
+        let bit = BitInfo(label: "T1: 6 mm flat", diameter: 6)
+        let group = JobGroup(name: "Body", files: [GroupFile(id: "f1", name: "a.nc", bit: bit), GroupFile(id: "f2", name: "b.nc", bit: bit)], index: 0)
+        try await r.s.startJob(program(), .init(fileId: "f1", fileName: "a.nc", group: group))
+        try await until(15000, "toolchange") { await r.job.status == .toolchange }
+        let job = await r.job
+        #expect(job.group?.files[0].zOffset == -40)
+        #expect(job.zOffsetAtEnd == -40)
+        #expect(job.nextZ(wcoZ: await r.machine.wco[2], lastProbe: nil) == .sameBit(probedAt: nil))
+        await r.done()
+    }
+
+    @Test func aHeldJogStopsWhenItIsNoLongerRenewed() async throws {
+        let r = try await Rig.make(Rig.sim(speed: 1), config: .defaults)
+        try await r.command(.home)
+        try await until { await r.idle() }
+        let start = await r.machine.mpos
+        try await r.command(.jogHold(x: -1, y: 0, z: 0, feed: 3000))
+        let sent = try #require(r.sim.received.last)
+        #expect(sent.hasPrefix("$J=G91G21X-") && sent.hasSuffix("F3000"))
+        // Renewed: it keeps going.
+        for _ in 0..<8 {
+            try await wait(Int(jogKeepInterval * 1000))
+            try await r.command(.jogKeep)
+        }
+        #expect(await r.machine.status == .jog)
+        // Not renewed (the key was let go and the release was lost): it stops on its own, far short of the end.
+        try await until(3000, "stopped") { await r.idle() }
+        let at = await r.machine.mpos
+        #expect(at[0] < start[0] - 30 && at[0] > -400)
+        #expect(await r.machine.alarm == nil)
+        await r.done()
+    }
+
+    @Test func aHeldJogEndsAtTheEndOfTravel() async throws {
+        let r = try await Rig.make(Rig.sim(speed: 50), config: .defaults)
+        try await r.command(.home)
+        try await until { await r.idle() }
+        // Homed at the top: up is already at the end.
+        await expectThrows("end of travel") { try await r.command(.jogHold(x: 0, y: 0, z: 1, feed: 1000)) }
+        // A diagonal into the X end slides along Y only.
+        try await r.command(.jogHold(x: 1, y: -1, z: 0, feed: 3000))
+        let sent = try #require(r.sim.received.last)
+        #expect(sent.hasPrefix("$J=G91G21Y-") && !sent.contains("X"))
+        try await r.command(.jogCancel)
+        try await until { await r.idle() }
+        await r.done()
+    }
+
     @Test func remembersWhereAStoppedJobGotToAndResumesFromThere() async throws {
         let r = try await Rig.make(Rig.sim(speed: 5), config: .defaults)
         let text = program()

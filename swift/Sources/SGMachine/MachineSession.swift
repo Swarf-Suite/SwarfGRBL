@@ -597,7 +597,18 @@ public actor MachineSession {
         j.startedAt = nowMs()
         j.startedBy = meta.by
         if let est = meta.estSeconds, est > 0 { j.estSeconds = est * Double(lines.count - from) / Double(lines.count) }
-        j.group = meta.group
+        if var g = meta.group, g.files.indices.contains(g.index) {
+            // Remember the Z this file runs with, and whether it was probed. A file with the same bit as the one
+            // before, on the same Z, carries that file's probe on.
+            let z = machine.wco[2]
+            var probed = probedAt(wcoZ: z)
+            if probed == nil, g.index > 0, let prev = g.files[g.index - 1].zOffset, abs(prev - z) < 0.0005 {
+                probed = g.files[g.index - 1].zProbedAt
+            }
+            g.files[g.index].zOffset = z
+            g.files[g.index].zProbedAt = probed
+            j.group = g
+        }
         job = j
         emit(.job(job))
         let part = meta.group.map { " [\($0.name): file \($0.index + 1) of \($0.files.count)]" } ?? ""
@@ -706,12 +717,19 @@ public actor MachineSession {
         job.status = .toolchange
         job.finishedAt = nowMs()
         job.ackedLines = job.totalLines
+        job.zOffsetAtEnd = machine.wco[2]
         jobLines = []
         `internal`("M5")
         emit(.job(job))
         let next = g.files[g.index + 1]
-        log(.info, "File \(g.index + 1) of \(g.files.count) complete: \(job.fileName ?? ""). Next: \(next.name). Change the bit, re-probe Z, then Start next.")
-        emit(.toast(Toast(.info, "File \(g.index + 1) of \(g.files.count) done. Change the bit for \(next.name)")))
+        let done = "File \(g.index + 1) of \(g.files.count) complete: \(job.fileName ?? "")"
+        if let a = g.files[g.index].bit, let b = next.bit, a.same(as: b) {
+            log(.info, "\(done). Next: \(next.name), with the same bit: Z still holds. Start next when ready.")
+            emit(.toast(Toast(.info, "File \(g.index + 1) of \(g.files.count) done. \(next.name) uses the same bit: no change needed")))
+        } else {
+            log(.info, "\(done). Next: \(next.name). Change the bit, re-probe Z, then Start next.")
+            emit(.toast(Toast(.info, "File \(g.index + 1) of \(g.files.count) done. Change the bit for \(next.name)")))
+        }
         Task { await liftForToolChange() }
     }
 
@@ -757,7 +775,7 @@ public actor MachineSession {
     /// Validate and run a machine command. Throws with a user-facing message if refused.
     public func command(_ cmd: Command, by: String? = nil) async throws {
         switch cmd {
-        case .connect, .disconnect: break
+        case .connect, .disconnect, .jogKeep: break  // jogKeep arrives every 150 ms while a jog is held
         default:
             machine.lastCommandBy = by
             machineChanged()
@@ -891,8 +909,22 @@ public actor MachineSession {
             if text == "$J=G91G21" { return }
             text += "F\(jsNumber(feed.rounded()))"
             try await run(text)
+        case let .jogHold(x, y, z, feed):
+            try idle("jog")
+            let dir = Vec3(x.sign == .minus ? -1 : x == 0 ? 0 : 1, y.sign == .minus ? -1 : y == 0 ? 0 : 1, z.sign == .minus ? -1 : z == 0 ? 0 : 1)
+            if dir == .zero { return }
+            let d = try heldJogDistance(dir)
+            var text = "$J=G91G21"
+            for (i, a) in ["X", "Y", "Z"].enumerated() where d[i] != 0 { text += "\(a)\(fmt(d[i]))" }
+            text += "F\(jsNumber(feed.rounded()))"
+            try await run(text)
+            jogHoldUntil = nowMs() + jogHoldTimeout * 1000
+            watchJogHold()
+        case .jogKeep:
+            if jogHoldUntil != nil { jogHoldUntil = nowMs() + jogHoldTimeout * 1000 }
         case .jogCancel:
             try need()
+            jogHoldUntil = nil
             realtime(RT.jogCancel)
         case .zero(let axes):
             try idle("set zero")
@@ -1081,6 +1113,8 @@ public actor MachineSession {
         if resets != startResets { throw fail("Probing stopped: the controller reset") }
         let end = Vec3(p0.x, p0.y, liftZ)
         if let zero = g.zeroCommand(contacts: contacts, end: end) { try await step(zero) }
+        // The work Z offset the probe has just set (contact Z, in the old offset, is the plate or block's top).
+        if axes.setsZ, let cz = contacts[.Z] { zProbe = (nowMs(), wco.z + cz - g.zeroAtContact(.Z)) }
 
         var parts: [String] = []
         if axes.setsZ { parts.append("Z zeroed on the stock surface (\(block ? "block" : "plate") \(jsNumber(g.thickness)) mm)") }
@@ -1095,6 +1129,19 @@ public actor MachineSession {
             ok: true, message: message, t: nowMs(), contactZ: machineContact[.Z], contactX: machineContact[.X],
             contactY: machineContact[.Y], axes: axes)
         machineChanged()
+    }
+
+    /// A held jog runs until this time (ms) unless renewed by `jogKeep`.
+    private var jogHoldUntil: Double?
+    private var jogWatch: Task<Void, Never>?
+
+    /// The last Z probe that worked: when, and the machine's work Z offset it set.
+    private var zProbe: (t: Double, wcoZ: Double)?
+
+    /// When the work Z offset `wcoZ` was probed, if it came from the last probe (nil if Z was set another way since).
+    private func probedAt(wcoZ: Double) -> Double? {
+        guard let zProbe, abs(zProbe.wcoZ - wcoZ) < 0.0005 else { return nil }
+        return zProbe.t
     }
 
     /// Wait for a fresh status report showing Idle (up to 2 s).
@@ -1124,6 +1171,45 @@ public actor MachineSession {
                 for i in 0..<3 { if let t = target[i] { pos[i] = t } }
             }
             modes = lt.modes
+        }
+    }
+
+    /// How far a held jog goes in direction `dir` (each axis -1, 0 or 1) if nothing stops it: once homed, to the end
+    /// of travel along that line (every axis scaled alike, so a diagonal stays a diagonal); before that, the
+    /// largest jog step, since the position means nothing and the end of travel isn't known.
+    private func heldJogDistance(_ dir: Vec3) throws -> Vec3 {
+        guard let env = config?.envelope, machine.homed == true else {
+            return dir * (config?.jogSteps.max() ?? 50)
+        }
+        // An axis already at its end drops out (a diagonal held at the X end slides along Y).
+        var dir = dir
+        var reach = Double.infinity
+        for a in 0..<3 where dir[a] != 0 {
+            let room = dir[a] > 0 ? env.max[a] - machine.mpos[a] : machine.mpos[a] - env.min[a]
+            if room < 0.001 { dir[a] = 0 } else { reach = min(reach, room) }
+        }
+        reach = (reach * 1000).rounded(.down) / 1000
+        if dir == .zero || !(reach >= 0.001) { throw MachineError("Already at the end of travel") }
+        return dir * reach
+    }
+
+    /// While a held jog runs: when it isn't renewed in time (released, the window went away, or the link dropped),
+    /// cancel it.
+    private func watchJogHold() {
+        guard jogWatch == nil else { return }
+        jogWatch = Task {
+            while let until = self.jogHoldUntil {
+                if nowMs() > until {
+                    self.jogHoldUntil = nil
+                    if self.machine.connection == .connected, self.machine.status == .jog {
+                        self.realtime(RT.jogCancel)
+                        self.log(.info, "Held jog stopped: the button or key was no longer held")
+                    }
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+            self.jogWatch = nil
         }
     }
 

@@ -11,6 +11,7 @@ struct StartDialog: View {
     @State private var wholeGroup = true
     @State private var busy = false
     @State private var spindleByHand = false
+    @State private var zSetByHand = false
 
     var body: some View {
         @Bindable var model = model
@@ -40,10 +41,12 @@ struct StartDialog: View {
         }
         rows += [("Work zero (machine)", xyz(m.wco)), ("Tool now at (work)", xyz(m.wpos))]
         let overruns = b.map { travelOverruns($0, envelope: s.config.envelope, wco: m.wco) } ?? []
-        let probed = m.lastProbe?.ok == true && (s.job.finishedAt.map { m.lastProbe!.t > $0 } ?? false)
+        let nextZ = req.next ? s.nextZ : nil
+        let staleZ = nextZ == .stale && !zSetByHand
         // "Start next" runs a group that was checked (and confirmed) when it started.
         let offCuts = req.next ? [] : ([item] + (wholeGroup ? following : [])).compactMap { f in f.spindleOffCut.map { (f.name, $0) } }
-        let blocked = !offCuts.isEmpty && !spindleByHand
+        let travelBlocked = !overruns.isEmpty && m.homed == true
+        let blocked = (!offCuts.isEmpty && !spindleByHand) || travelBlocked || staleZ
 
         return DialogFrame(eyebrow: eyebrow, title: item.name, width: 600) {
             if !following.isEmpty {
@@ -56,8 +59,8 @@ struct StartDialog: View {
             KV(rows: rows, mono: ["Cut extents", "Work zero (machine)", "Tool now at (work)"])
             ZZeroBadge(ref: item.zZero)
             if !overruns.isEmpty, m.homed == true {
-                Note(kind: .warn) {
-                    Text("⚠ " + overruns.joined(separator: "; ") + ".")
+                Note(kind: .danger) {
+                    Text("⚠ " + overruns.joined(separator: "; ") + ". It can't start like this.")
                     Text(overrunAdvice(envelope: s.config.envelope, wco: m.wco)).foregroundStyle(Color.steel)
                 }
             }
@@ -68,6 +71,14 @@ struct StartDialog: View {
             if let c = model.conflict(for: item.id) {
                 Note(.warn, "This file has a conflict (\(c.kind.summary.lowercased())): this Mac's version will run.")
             }
+            if nextZ == .stale {
+                Note(kind: .danger) {
+                    Text("⚠ " + (s.nextZText ?? ""))
+                    Toggle("Z is right for the new bit (set another way: a tool setter or a collet stop)", isOn: $zSetByHand)
+                }
+            } else if case .sameBit = nextZ, let t = s.nextZText {
+                Note(.info, t)
+            }
             if !offCuts.isEmpty {
                 SpindleOffConfirm(cuts: offCuts, byHand: $spindleByHand)
             }
@@ -77,10 +88,12 @@ struct StartDialog: View {
                 : "Before the program runs, the cutter lifts to the program's highest Z (not knowing the top of travel), then moves along X, then Y, to its first point.")
             VStack(alignment: .leading, spacing: 6) {
                 check("Stock clamped and the right bit fitted and tight")
-                if req.next {
+                if req.next, s.nextSameBit {
+                    // Z carries over from the last file (the note above).
+                } else if req.next {
                     HStack(spacing: 8) {
                         check("Z re-probed with the new bit, " + zZeroCheck(item.zZero).prefix(1).lowercased() + zZeroCheck(item.zZero).dropFirst())
-                        if probed { Text("(done)").foregroundStyle(Color.gold) } else {
+                        if nextZ == .reset { Text("(done)").foregroundStyle(Color.gold) } else {
                             Button("Probe Z") { model.openProbe() }.gccButton(.outlineGold, .small)
                         }
                     }
@@ -97,13 +110,15 @@ struct StartDialog: View {
             Button(busy ? "Starting…" : req.next ? "▶ Start next" : "▶ Start") {
                 busy = true
                 Task {
-                    let ok = await model.run(req.next ? .startNext : .start(
+                    let ok = await model.run(req.next ? .startNext(zSet: zSetByHand ? true : nil) : .start(
                         fileId: item.id, group: following.isEmpty ? nil : wholeGroup, fromLine: nil, spindleOff: offCuts.isEmpty ? nil : true))
                     busy = false
                     if ok { dismiss() }
                 }
             }
             .gccButton(.primary, .large).keyboardShortcut(.defaultAction).disabled(busy || blocked)
+            .help(travelBlocked ? "The program goes outside the machine's travel from this work zero"
+                : staleZ ? "Probe Z with the new bit first" : "")
         }
     }
 

@@ -115,6 +115,10 @@ struct MacrosView: View {
                     ForEach(s.macros) { m in
                         HStack(spacing: 6) {
                             Button(m.name) { model.send(.runMacro(id: m.id)) }.gccButton().wide().disabled(!canRun).help(m.gcode)
+                            if m.pinned == true {
+                                Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Color.steel)
+                                    .help("Also a button in the Position panel")
+                            }
                             Button {
                                 editing = m
                             } label: {
@@ -147,6 +151,8 @@ struct MacroEditor: View {
                 .padding(6).background(RoundedRectangle(cornerRadius: 5).fill(Color.obsidian))
                 .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.lineStrong))
                 .frame(minHeight: 140)
+            Toggle("Show as a button in the Position panel", isOn: Binding(
+                get: { macro.pinned == true }, set: { macro.pinned = $0 ? true : nil }))
             HStack {
                 if !isNew {
                     Button("Delete") {

@@ -240,7 +240,8 @@ func until(_ ms: Int = 20000, _ cond: () async -> Bool) async -> Bool {
         let box = Sandbox()
         var lib = try await box.open()
         let a = try await lib.add(gcode(), AddOptions(name: "a.nc", source: "Swarf", group: "G", groupIndex: 2))
-        try await lib.saveMacro(Macro(id: "", name: " Probe corner ", gcode: "G38.2 Z-10 F50"))
+        try await lib.saveMacro(Macro(id: "", name: " Probe corner ", gcode: "G38.2 Z-10 F50", pinned: true))
+        try await lib.saveMacro(Macro(id: "park", name: "Park", gcode: "G53 G0 Z-1"))
         try await lib.saveConfig(MachineConfigPatch(safeZ: 12))
         await lib.close()
 
@@ -251,7 +252,25 @@ func until(_ ms: Int = 20000, _ cond: () async -> Bool) async -> Bool {
         #expect(again.name == "renamed.nc" && again.source == "Swarf" && again.group == "G" && again.groupIndex == 2)
         #expect(await lib.items().contains { $0.name == "while closed.nc" && $0.source == "Finder" })
         #expect(await lib.macros().last?.name == "Probe corner")
+        #expect(await lib.macros().last?.pinned == true)
+        // Unpinned stays unpinned (the built-in park macro starts pinned).
+        #expect(await lib.macros().first { $0.id == "park" }?.pinned == nil)
         #expect(await lib.config().safeZ == 12)
+    }
+
+    @Test func anOlderLibraryGainsPinnedMacros() async throws {
+        let box = Sandbox()
+        var lib = try await box.open()
+        try await lib.saveMacro(Macro(id: "mine", name: "Mine", gcode: "G0 X0"))
+        await lib.close()
+        // Back to a version 2 database: no pinned column.
+        let db = try Database(path: box.data.appending(path: "library.sqlite").path)
+        try db.exec("ALTER TABLE macros DROP COLUMN pinned; PRAGMA user_version = 2;")
+        lib = try await box.open()
+        let m = await lib.macros()
+        #expect(m.first { $0.id == "park" }?.pinned == true)
+        #expect(m.first { $0.id == "mine" }?.pinned == nil)
+        await lib.close()
     }
 
     @Test func macrosAndConfigStartFromTheDefaults() async throws {

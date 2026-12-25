@@ -103,9 +103,18 @@ public enum JobStatus: String, Codable, Sendable {
 public struct GroupFile: Codable, Equatable, Sendable {
     public var id: String
     public var name: String
-    public init(id: String, name: String) {
+    /// The bit the file's header names (nil if it doesn't, or names several).
+    public var bit: BitInfo?
+    /// Once the file has started: the machine's work Z offset it ran with, and when that Z was probed (nil if it
+    /// was set another way, or the probe isn't known). Files with the same bit carry the probe on.
+    public var zOffset: Double?
+    public var zProbedAt: Double?
+    public init(id: String, name: String, bit: BitInfo? = nil, zOffset: Double? = nil, zProbedAt: Double? = nil) {
         self.id = id
         self.name = name
+        self.bit = bit
+        self.zOffset = zOffset
+        self.zProbedAt = zProbedAt
     }
 }
 
@@ -155,6 +164,8 @@ public struct JobState: Codable, Equatable, Sendable {
     public var doneSeconds: Double?
     /// doneSeconds when this run started (non-zero for a resume).
     public var startSeconds: Double?
+    /// Waiting for a bit change: the machine's work Z offset when the file finished, to tell whether Z was set again.
+    public var zOffsetAtEnd: Double?
 
     public init() {}
 
@@ -199,11 +210,13 @@ public struct LibraryItem: Codable, Equatable, Sendable, Identifiable {
     public var spindleOffCut: Int?
     /// Where the file's header says Z zero is taken. Nil when it doesn't say, or from a Mac that predates reading it.
     public var zZero: ZZeroReference?
+    /// The bit the header names (`bitInfo`). Nil when it doesn't, or from a Mac that predates reading it.
+    public var bit: BitInfo?
 
     public init(
         id: String, name: String, folder: String, source: String, size: Int, sha256: String, addedAt: Double,
         sourceLines: Int, streamLines: Int, bounds: Bounds?, cutBounds: Bounds?, estSeconds: Double,
-        group: String? = nil, groupIndex: Int? = nil, spindleOffCut: Int? = nil, zZero: ZZeroReference? = nil
+        group: String? = nil, groupIndex: Int? = nil, spindleOffCut: Int? = nil, zZero: ZZeroReference? = nil, bit: BitInfo? = nil
     ) {
         self.id = id
         self.name = name
@@ -221,6 +234,7 @@ public struct LibraryItem: Codable, Equatable, Sendable, Identifiable {
         self.groupIndex = groupIndex
         self.spindleOffCut = spindleOffCut
         self.zZero = zZero
+        self.bit = bit
     }
 }
 
@@ -228,10 +242,13 @@ public struct Macro: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var name: String
     public var gcode: String
-    public init(id: String, name: String, gcode: String) {
+    /// Shown as a button in the Position panel, beside Probe (as well as in the console's list).
+    public var pinned: Bool?
+    public init(id: String, name: String, gcode: String, pinned: Bool? = nil) {
         self.id = id
         self.name = name
         self.gcode = gcode
+        self.pinned = pinned
     }
 }
 
@@ -436,6 +453,11 @@ public enum Command: Equatable, Sendable {
     /// FoxAlien's firmware lacks), so this stops at the current line, lifts Z to the top, and Resume restarts from there.
     case pauseLift
     case jog(x: Double?, y: Double?, z: Double?, feed: Double)
+    /// Jog while a button or key is held: `x`, `y`, `z` give the direction (-1, 0 or 1 each). The machine keeps going
+    /// (to the end of travel once homed) while `jogKeep` arrives at least every `jogHoldTimeout`, and stops when it
+    /// doesn't, or on `jogCancel`: a lost release (or a lost link) can't leave it running.
+    case jogHold(x: Double, y: Double, z: Double, feed: Double)
+    case jogKeep
     case jogCancel
     case zero(axes: [Axis])
     case goToZero(axes: [Axis])
@@ -445,7 +467,9 @@ public enum Command: Equatable, Sendable {
     /// `spindleOff`: the user confirmed running a program that cuts with the spindle off (see `spindleOffCut`).
     case start(fileId: String, group: Bool?, fromLine: Int?, spindleOff: Bool? = nil)
     case spindleStop
-    case startNext
+    /// `zSet`: the user confirmed that Z is right for the new bit although it hasn't been probed or zeroed since the
+    /// last file (a tool length setter, or a collet stop). Without it, a bit change on the old bit's Z is refused.
+    case startNext(zSet: Bool? = nil)
     /// Probe Z with the configured device (the plate, or the block front side up). Kept for scripts and older peers.
     case probeZ
     /// A probe cycle with the plate or the XYZ block: Z, X, Y or several.
@@ -480,6 +504,8 @@ public enum Command: Equatable, Sendable {
         case .resume: "resume"
         case .pauseLift: "pauseLift"
         case .jog: "jog"
+        case .jogHold: "jogHold"
+        case .jogKeep: "jogKeep"
         case .jogCancel: "jogCancel"
         case .zero: "zero"
         case .goToZero: "goToZero"
@@ -515,13 +541,13 @@ public enum Command: Equatable, Sendable {
 
     /// Commands that move the machine.
     public var movesMachine: Bool {
-        ["start", "startNext", "jog", "home", "homeAxis", "goToZero", "mdi", "runMacro", "probeZ", "probe"].contains(type)
+        ["start", "startNext", "jog", "jogHold", "home", "homeAxis", "goToZero", "mdi", "runMacro", "probeZ", "probe"].contains(type)
     }
 }
 
 extension Command: Codable {
     private enum Key: String, CodingKey {
-        case type, port, x, y, z, feed, axes, axis, line, id, fileId, group, fromLine, spindleOff, kind, action, name, folder, path, to, macro, config, target, request
+        case type, port, x, y, z, feed, zSet, axes, axis, line, id, fileId, group, fromLine, spindleOff, kind, action, name, folder, path, to, macro, config, target, request
     }
 
     public init(from decoder: Decoder) throws {
@@ -542,6 +568,11 @@ extension Command: Codable {
             self = .jog(
                 x: try c.decodeIfPresent(Double.self, forKey: .x), y: try c.decodeIfPresent(Double.self, forKey: .y),
                 z: try c.decodeIfPresent(Double.self, forKey: .z), feed: try c.decode(Double.self, forKey: .feed))
+        case "jogHold":
+            self = .jogHold(
+                x: try c.decodeIfPresent(Double.self, forKey: .x) ?? 0, y: try c.decodeIfPresent(Double.self, forKey: .y) ?? 0,
+                z: try c.decodeIfPresent(Double.self, forKey: .z) ?? 0, feed: try c.decode(Double.self, forKey: .feed))
+        case "jogKeep": self = .jogKeep
         case "jogCancel": self = .jogCancel
         case "zero": self = .zero(axes: try c.decode([Axis].self, forKey: .axes))
         case "goToZero": self = .goToZero(axes: try c.decode([Axis].self, forKey: .axes))
@@ -553,7 +584,7 @@ extension Command: Codable {
                 fromLine: try c.decodeIfPresent(Int.self, forKey: .fromLine),
                 spindleOff: try c.decodeIfPresent(Bool.self, forKey: .spindleOff))
         case "spindleStop": self = .spindleStop
-        case "startNext": self = .startNext
+        case "startNext": self = .startNext(zSet: try c.decodeIfPresent(Bool.self, forKey: .zSet))
         case "probeZ": self = .probeZ
         case "probe": self = .probe(request: try c.decode(ProbeRequest.self, forKey: .request))
         case "stop": self = .stop
@@ -586,6 +617,12 @@ extension Command: Codable {
             try c.encodeIfPresent(y, forKey: .y)
             try c.encodeIfPresent(z, forKey: .z)
             try c.encode(feed, forKey: .feed)
+        case .jogHold(let x, let y, let z, let feed):
+            try c.encode(x, forKey: .x)
+            try c.encode(y, forKey: .y)
+            try c.encode(z, forKey: .z)
+            try c.encode(feed, forKey: .feed)
+        case .startNext(let zSet): try c.encodeIfPresent(zSet, forKey: .zSet)
         case .zero(let axes), .goToZero(let axes): try c.encode(axes, forKey: .axes)
         case .homeAxis(let axis): try c.encode(axis, forKey: .axis)
         case .mdi(let line): try c.encode(line, forKey: .line)
@@ -613,12 +650,16 @@ extension Command: Codable {
         case .saveConfig(let config): try c.encode(config, forKey: .config)
         case .update(let target): try c.encode(target, forKey: .target)
         case .probe(let request): try c.encode(request, forKey: .request)
-        case .disconnect, .home, .unlock, .reset, .hold, .resume, .jogCancel, .spindleStop, .startNext, .probeZ, .stop, .pauseLift,
+        case .disconnect, .home, .unlock, .reset, .hold, .resume, .jogKeep, .jogCancel, .spindleStop, .probeZ, .stop, .pauseLift,
             .refreshSettings, .clearJob:
             break
         }
     }
 }
+
+/// A held jog stops when no `jogKeep` has arrived for this long (seconds). Windows send one every `jogKeepInterval`.
+public let jogHoldTimeout = 0.6
+public let jogKeepInterval = 0.15
 
 public let hubServiceType = "_swarfgrbl._tcp"
 public let defaultHubPort = 8080
