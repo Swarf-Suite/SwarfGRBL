@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: swift test --package-path swift
+      - run: scripts/test.sh
       # If the test process crashes, keep macOS's crash report (it has the stack) with the run.
       # The tests run inside swiftpm-testing-helper, so that's the name on the report. macOS writes
       # it a little after the crash: wait up to a minute, and print the crashed thread into the log.

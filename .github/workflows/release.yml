@@ -48,7 +48,7 @@ jobs:
           echo "VERSION=$v" >> "$GITHUB_ENV"
 
       - name: Test
-        run: swift test --package-path swift
+        run: scripts/test.sh
 
       - name: Import the Developer ID certificate
         if: env.MACOS_CERT_P12 != ''
