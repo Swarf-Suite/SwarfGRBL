@@ -90,6 +90,10 @@ import Testing
         #expect(compareCode(at("a"), at("b", 1)) == .different)
         #expect(compareCode(CodeVersion(version: "0.1.0"), at("b", 1)) == .unknown)
         #expect(at("abcdef123").shortCommit == "abcdef1")
+        #expect(CodeVersion(version: "2.6", commit: "7c2fb330ea").label == "2.6") // a release
+        #expect(CodeVersion(version: "2.6", commit: "7c2fb330ea", dev: 8).label == "2.6-dev.8 · 7c2fb33")
+        #expect(CodeVersion(version: "2.6", commit: "7c2fb330ea", dev: 0).label == "2.6 · 7c2fb33")
+        #expect(CodeVersion(version: "2.6", commit: "7c2fb330ea", dev: 8, edited: "28 Dec 19:20").label == "2.6-dev.8 · 7c2fb33 · edited 28 Dec 19:20")
     }
 
     @Test func ordersReleasesByVersionFirst() {

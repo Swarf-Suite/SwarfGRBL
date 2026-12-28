@@ -106,6 +106,8 @@ public final class AppModel {
     /// A release build's updater (Sparkle); nil for a build from git.
     private var release: ReleaseUpdater?
     private let keepAwake = KeepAwake()
+    /// Time-lapse videos (the hub makes them).
+    @ObservationIgnored private(set) lazy var timelapse = Timelapse { [weak self] in self?.toast($0, $1) }
     /// Keeping this Mac awake because it owns the machine.
     public var keepingAwake: Bool { keepAwake.isOn }
     /// This Mac's setting: keep the screen on (and the Mac awake) while the machine is busy, whichever Mac has it.
@@ -120,7 +122,7 @@ public final class AppModel {
     public var keepingScreenOn: Bool { keepAwake.screenOn }
 
     private func applyKeepAwake(_ s: AppState) {
-        keepAwake.set(s.link.machineOn == name && s.machine.connection != .disconnected)
+        keepAwake.set((s.link.machineOn == name && s.machine.connection != .disconnected) || timelapse.recording)
         keepAwake.setScreen((keepScreenOn && s.machineBusy) || garage)
     }
 
@@ -226,6 +228,7 @@ public final class AppModel {
         checkTask = nil
         keepAwake.set(false)
         keepAwake.setScreen(false)
+        await timelapse.stop()
         if let instance {
             await instance.stop()
             await instance.library.close()
@@ -260,6 +263,7 @@ public final class AppModel {
             if !s.config.jogSteps.contains(jogStep) { jogStep = s.config.jogSteps.dropFirst().first ?? 1 }
         }
         noticeChanges(s)
+        if s.link.via == .hub { timelapse.follow(s.job, camera: s.camera, relay: instance.camera) }
         applyKeepAwake(s)
         dockBadge(s)
         let first = state == nil
@@ -440,6 +444,17 @@ public final class AppModel {
     public func revealLibrary() {
         guard let root = instance?.library.root else { return }
         NSWorkspace.shared.activateFileViewerSelecting([root])
+    }
+
+    // MARK: Time-lapse
+
+    /// This Mac makes the time-lapses.
+    public var canRecord: Bool { state?.link.via == .hub }
+
+    func toggleTimelapse() {
+        guard let instance, canRecord else { return }
+        if timelapse.recording { timelapse.stopByHand(state?.job) } else { timelapse.start(instance.camera) }
+        if let state { applyKeepAwake(state) }
     }
 
     // MARK: Toasts

@@ -11,7 +11,11 @@ struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("SWARFGRBL").font(.custom("Helvetica", size: 13).weight(.bold)).tracking(3).foregroundStyle(Color.gold)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("SWARFGRBL").font(.custom("Helvetica", size: 13).weight(.bold)).tracking(3).foregroundStyle(Color.gold)
+                VersionLabel(s: s)
+            }
+            .fixedSize()
             if model.setup?.trial == true { Badge(text: "2.0 TRIAL", color: .warn) }
             Pill {
                 Dot(ok: s.link.hubConnected)
@@ -70,6 +74,33 @@ struct TopBar: View {
     }
 
     private var statusTint: Color { s.machine.status == .alarm ? .dangerDim : .slate2 }
+}
+
+/// Which build this is, always on show. Click to copy it, with the other Mac's.
+struct VersionLabel: View {
+    @Environment(AppModel.self) private var model
+    let s: AppState
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(versionReport(model.build.label, s.link), forType: .string)
+            model.toast(.info, "Version copied")
+        } label: {
+            Text(model.build.label).font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(model.build.code.edited != nil || model.build.bundle == nil ? Color.warn : .steel)
+        }
+        .buttonStyle(.plain)
+        .help(versionReport(model.build.label, s.link) + "\nClick to copy")
+    }
+}
+
+/// Both Macs' versions, a line each.
+func versionReport(_ mine: String, _ link: LinkState) -> String {
+    let here = link.via == .hub ? link.hubName : link.agentName, there = link.via == .hub ? link.agentName : link.hubName
+    var lines = ["\(here ?? "This Mac") (\(link.via.rawValue)): SwarfGRBL \(mine)"]
+    if let peer = link.peerCode { lines.append("\(there ?? "The other Mac") (\(link.via == .hub ? "agent" : "hub")): SwarfGRBL \(peer.label)") }
+    return lines.joined(separator: "\n")
 }
 
 struct Banners: View {

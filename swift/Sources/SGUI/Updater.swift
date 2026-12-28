@@ -36,7 +36,8 @@ public struct BuildInfo: Sendable, Equatable {
         var repo = (info["SGRepoPath"] as? String).map { URL(fileURLWithPath: $0) }
         if repo == nil, feed == nil, let exe = Bundle.main.executableURL { repo = findRepo(above: exe) }
         if let r = repo, !FileManager.default.fileExists(atPath: r.appending(path: ".git").path) { repo = nil }
-        return BuildInfo(code: CodeVersion(version: version, commit: commit, time: time), repo: repo, bundle: bundle, feed: feed)
+        return BuildInfo(code: CodeVersion(
+            version: version, commit: commit, time: time, dev: (info["SGDev"] as? String).flatMap(Int.init), edited: info["SGEdited"] as? String), repo: repo, bundle: bundle, feed: feed)
     }()
 
     static func findRepo(above url: URL) -> URL? {
@@ -47,6 +48,9 @@ public struct BuildInfo: Sendable, Equatable {
         }
         return nil
     }
+
+    /// The version as shown. `swift run` has no build stamp to go by, and says so.
+    public var label: String { bundle == nil ? "dev run (no version)" : code.label }
 
     /// A release build, updated from GitHub Releases.
     public var isRelease: Bool { feed != nil && bundle != nil }

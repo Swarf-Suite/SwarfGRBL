@@ -206,3 +206,13 @@ Use scrap and a simple pocket or profile file.
 - ⬜ Run a job with the picture open on both Macs: the job runs smoothly, with no pauses in the cut.
 - ⬜ With the picture open on the design Mac, Stop, Hold and hold-to-jog there respond as fast as without it.
 - ⬜ (Affected) A new design Mac still links to a garage Mac on the version before the camera, and can update it.
+
+## 17. Time-lapse (Time-lapse menu, on the hub)
+
+- ⬜ Record by hand from the picture's red button and from the menu; the frame count goes up, and stopping says where it
+  was saved. **Show Time-lapses in Finder** opens the folder, and the video plays.
+- ⬜ **Record Every Job** on: a job started on either Mac is filmed and saved when it ends, at about 30 s long.
+- ⬜ Pause and Resume, and a file group with a bit change: one video, without the waiting.
+- ⬜ Close the camera picture during a job: the record button moves beside **Camera** and the recording goes on.
+- ⬜ Quit the hub while recording: the video up to then is saved and plays.
+- ⬜ (Affected) A job with recording on runs as smoothly as without; Stop and Hold respond as fast.

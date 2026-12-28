@@ -45,6 +45,11 @@ COMMIT_TIME=$(git log -1 --format=%ct 2>/dev/null || echo "")
 # The version: SG_VERSION, else the latest tag ("v2.0" → "2.0").
 VERSION="${SG_VERSION:-$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo 2.0)}"
 VERSION="${VERSION#v}"
+# The version the window shows for a build from git: how many commits past the release it is, and whether it had
+# changes that aren't in the commit (then with the time it was built, so two such builds can be told apart).
+DEV=$(git rev-list --count "v$VERSION..HEAD" 2>/dev/null || git rev-list --count HEAD 2>/dev/null || echo 0)
+EDITED=""
+[[ -z "$(git status --porcelain -- swift scripts 2>/dev/null)" ]] || EDITED=$(LC_ALL=C date "+%-d %b %H:%M")
 
 IDENTITY="${SG_SIGN_IDENTITY:-}"
 if [[ -z "$IDENTITY" ]]; then
@@ -86,7 +91,10 @@ if [[ "$RELEASE" == 1 ]]; then
   <key>SUScheduledCheckInterval</key><integer>14400</integer>"
   [[ -n "$SPARKLE_PUBLIC_KEY" ]] || { echo "SG_SPARKLE_PUBLIC_KEY is needed for a release build" >&2; exit 1; }
 else
-  EXTRA="  <key>SGRepoPath</key><string>$REPO</string>"
+  EXTRA="  <key>SGRepoPath</key><string>$REPO</string>
+  <key>SGDev</key><string>$DEV</string>"
+  [[ -z "$EDITED" ]] || EXTRA="$EXTRA
+  <key>SGEdited</key><string>$EDITED</string>"
 fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST

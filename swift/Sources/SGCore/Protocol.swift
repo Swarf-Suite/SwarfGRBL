@@ -404,13 +404,26 @@ public struct CodeVersion: Codable, Equatable, Sendable {
     public var commit: String?
     /// Commit time (ms since 1970).
     public var time: Double?
-    public init(version: String, commit: String? = nil, time: Double? = nil) {
+    /// A build from git: commits since the release `version` (nil in a release build).
+    public var dev: Int?
+    /// Built with changes that weren't committed, so `commit` isn't all of it: when it was built ("28 Dec 19:20").
+    public var edited: String?
+    public init(version: String, commit: String? = nil, time: Double? = nil, dev: Int? = nil, edited: String? = nil) {
+        self.dev = dev
+        self.edited = edited
         self.version = version
         self.commit = commit
         self.time = time
     }
 
     public var shortCommit: String { commit.map { String($0.prefix(7)) } ?? "unknown" }
+
+    /// What the window shows, exact enough to tell any two builds apart: "2.6" for a release,
+    /// "2.6-dev.8 · 7c2fb33" for a build from git, and "… · edited 28 Dec 19:20" if it had uncommitted changes.
+    public var label: String {
+        guard let dev else { return version }
+        return version + (dev > 0 ? "-dev.\(dev)" : "") + " · \(shortCommit)" + (edited.map { " · edited \($0)" } ?? "")
+    }
 }
 
 /// "2.1.0" → [2, 1, 0]; nil unless it's dot-separated numbers (an optional leading "v").

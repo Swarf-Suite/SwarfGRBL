@@ -234,6 +234,8 @@ public actor Instance {
     /// The other Mac's name, while linked.
     public var peerName: String? { peer?.name }
     public var isLinked: Bool { peer != nil }
+    /// The other Mac's version, as its window shows it.
+    public var peerBuild: String? { peer?.code?.label }
 
     /// Where the machine is: this Mac, the other one, or nowhere.
     public enum Owner: Sendable, Equatable {

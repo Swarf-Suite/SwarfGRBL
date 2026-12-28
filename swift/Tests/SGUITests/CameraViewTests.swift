@@ -1,4 +1,5 @@
 import Foundation
+import SGCore
 import SGNet
 import Testing
 
@@ -28,5 +29,15 @@ import Testing
         var t = s
         t.camera = "UGREEN Camera"
         #expect(try JSONDecoder().decode(AppSetup.self, from: JSONEncoder().encode(t)) == t)
+    }
+}
+
+@Suite struct VersionTests {
+    @Test func theReportNamesBothMacs() {
+        var l = LinkState(hubConnected: true, agentConnected: true, via: .hub, hubName: "Mini", agentName: "Garage")
+        #expect(versionReport("2.6", l) == "Mini (hub): SwarfGRBL 2.6")
+        l.peerCode = CodeVersion(version: "2.6", commit: "7c2fb330ea", dev: 7)
+        #expect(versionReport("2.6", l) == "Mini (hub): SwarfGRBL 2.6\nGarage (agent): SwarfGRBL 2.6-dev.7 · 7c2fb33")
+        #expect(BuildInfo(code: CodeVersion(version: "2.0.0"), repo: nil, bundle: nil).label == "dev run (no version)")
     }
 }

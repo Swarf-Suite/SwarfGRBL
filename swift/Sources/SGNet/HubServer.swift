@@ -1,7 +1,7 @@
 // The hub's HTTP API, the same as 1.0's so SwarfPath, Fretboard and scripts keep working, plus the
 // /link WebSocket the agent dials, and /camera for the webcam picture (CameraRelay).
 //
-//   GET    /api/health               {ok, role, name, version, agent}
+//   GET    /api/health               {ok, role, name, version, agent, build, agentBuild}; version is the link's
 //   GET    /api/state                everything a window shows
 //   GET    /api/library              the library
 //   POST   /api/jobs | /api/files    body = G-code; X-Filename, X-Source, X-Group, X-Group-Index,
@@ -46,7 +46,8 @@ func makeHubApplication(instance: Instance, host: String, port: Int, onRunning: 
 
     router.get("/api/health") { _, _ in
         let linked = await instance.isLinked
-        return json(Health(ok: true, role: "hub", name: instance.options.name, version: "\(linkProtocolVersion)", agent: linked))
+        return json(Health(ok: true, role: "hub", name: instance.options.name, version: "\(linkProtocolVersion)", agent: linked,
+            build: instance.options.code?.label, agentBuild: await instance.peerBuild))
     }
     router.get("/api/state") { _, _ in json(await instance.state()) }
     router.get("/api/library") { _, _ in json(await instance.library.items()) }
@@ -151,6 +152,8 @@ struct Health: Codable {
     var name: String
     var version: String
     var agent: Bool
+    var build: String?
+    var agentBuild: String?
 }
 
 struct Uploaded: Codable {

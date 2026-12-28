@@ -393,6 +393,9 @@ struct AppCommands: Commands {
     let model: AppModel
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About SwarfGRBL") { NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: model.build.label, .version: ""]) }
+        }
         CommandGroup(after: .appInfo) {
             Button("Check for Updates…") { Task { await model.checkForUpdates(manual: true) } }
                 .disabled({ if case .running = model.update { true } else { false } }())
@@ -409,6 +412,19 @@ struct AppCommands: Commands {
             Toggle("Garage Mode", isOn: Binding(get: { model.garage }, set: { model.garage = $0 }))
                 .keyboardShortcut("g", modifiers: [.command, .control])
             Divider()
+        }
+        CommandMenu("Time-lapse") {
+            @Bindable var t = model.timelapse
+            Button(t.recording ? "Stop Recording" : "Record Time-lapse") { model.toggleTimelapse() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(!model.canRecord || (!t.recording && model.state?.camera == nil))
+            Toggle("Record Every Job", isOn: $t.everyJob).disabled(!model.canRecord)
+            Picker("Take a Frame", selection: $t.interval) {
+                ForEach(Timelapse.intervals, id: \.self) { Text(timelapseLabel($0)).tag($0) }
+            }
+            .disabled(!model.canRecord || t.recording)
+            Divider()
+            Button("Show Time-lapses in Finder") { t.reveal() }.disabled(!model.canRecord)
         }
         CommandMenu("Machine") {
             let s = model.state

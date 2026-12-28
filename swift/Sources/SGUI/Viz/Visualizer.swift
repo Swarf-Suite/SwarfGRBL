@@ -224,6 +224,7 @@ struct Visualizer: View {
                         Button("Toolpath") { showStock = false }.gccButton(showStock ? .ghost : .normal, .small, active: !showStock)
                         Button("Stock") { showStock = true }.gccButton(showStock ? .normal : .ghost, .small, active: showStock)
                             .help("Simulate the cutting: what's left of the stock")
+                        if camera == .off, model.canRecord, model.timelapse.recording { TimelapseButton() }
                         if s.camera != nil || camera != .off {
                             Button("Camera") { camera = camera == .off ? .corner : .off }.gccButton(camera == .off ? .ghost : .normal, .small, active: camera != .off)
                                 .help("The webcam on the machine")

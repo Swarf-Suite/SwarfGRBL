@@ -117,6 +117,15 @@ update that's ready waits for the job to finish.
   rebuild is a new app to macOS's privacy settings, so after an update it may ask again for Documents and local
   network access. The start screen says so if it's waiting.
 
+### Which version is this?
+
+It's under the SwarfGRBL name at the top left of the window, and in **SwarfGRBL ▸ About**. Click it to copy the versions
+of both Macs, for a bug report or to check they match (hovering shows them too).
+
+- `2.6` is a release.
+- `2.6-dev.8 · 7c2fb33` is a development build: 8 commits after 2.6, built from commit `7c2fb33`.
+- `… · edited 28 Dec 19:20`, in amber, had changes that weren't committed when it was built at that time.
+
 ## The library
 
 Your G-code lives in ordinary folders under **`~/Documents/SwarfGRBL`** on both Macs, one folder per
@@ -337,9 +346,23 @@ too, and each Mac remembers its own choice.
 - **A picture that stops is dimmed** and says "Not live". Don't rely on the webcam to decide that it's safe: it's a
   view, with a delay, and not a safety device.
 - Only the paired Mac can open the picture, but like the rest of the link it isn't encrypted on your network. Nothing
-  is recorded.
+  is recorded unless you record a time-lapse.
 
 Both Macs need a version that has the camera.
+
+### Time-lapse videos
+
+The hub can record the webcam as a time-lapse, whichever Mac the camera is on. Press the red record button on the
+picture (or **Time-lapse ▸ Record Time-lapse**, ⇧⌘R) to start and stop one by hand, or turn on **Time-lapse ▸ Record
+Every Job** to film each job from start to finish.
+
+- A job's video leaves out pauses and bit changes, and a file group makes one video. Check runs aren't filmed.
+- **Take a Frame** sets how often. *Automatically* spaces the frames so a job comes out at about 30 seconds of video
+  (between one every half second and one every 30 seconds); by hand it's one every 2 seconds.
+- Videos are saved on the hub in `Movies/SwarfGRBL` as 720p H.264 `.mov` files named by date and job.
+- The hub app has to stay open, and it keeps that Mac awake while it records. Closing the camera picture doesn't stop
+  a recording. If the link drops, the video has a gap and carries on when the picture is back.
+- A recording that fails never affects the job.
 
 ## Garage mode
 

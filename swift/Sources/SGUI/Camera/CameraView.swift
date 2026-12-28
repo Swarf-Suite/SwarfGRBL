@@ -69,6 +69,7 @@ struct CameraView: View {
             }
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 4) {
+                    if model.canRecord { TimelapseButton() }
                     Button { size = size == .full ? .corner : .full } label: {
                         Image(systemName: size == .full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     }
@@ -83,5 +84,27 @@ struct CameraView: View {
         .task(id: model.instance.map(ObjectIdentifier.init)) {
             if let relay = model.instance?.camera { await player.play(relay) }
         }
+    }
+}
+
+func timelapseLabel(_ seconds: Double) -> String {
+    seconds == 0 ? "Automatically (a job makes about 30 s)" : seconds == 1 ? "Every second" : "Every \(seconds.formatted()) seconds"
+}
+
+/// Record a time-lapse, or stop it.
+struct TimelapseButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let t = model.timelapse
+        Button { model.toggleTimelapse() } label: {
+            HStack(spacing: 4) {
+                Image(systemName: t.recording ? "stop.fill" : "record.circle").foregroundStyle(Color.danger)
+                if t.recording { Text(t.holding ? "Paused" : t.frames.formatted()).monospacedDigit() }
+            }
+        }
+        .gccButton(.normal, .small)
+        .disabled(!t.recording && model.state?.camera == nil)
+        .help(t.recording ? "Recording a time-lapse (\(t.frames.formatted()) frames). Click to stop and save it" : "Record a time-lapse (options in the Time-lapse menu)")
     }
 }
