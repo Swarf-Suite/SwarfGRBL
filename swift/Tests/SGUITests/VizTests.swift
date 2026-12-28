@@ -106,7 +106,14 @@ import ImageIO
         r.setProgram(p.analysis.segments, bounds: p.analysis.bounds)
         r.setStock(try #require(await sim.seek(sim.position(fraction: 0))))
         r.setView(.top)
-        func lit(_ px: [UInt8]) -> Int { stride(from: 0, to: px.count, by: 4).count { px[$0 + 2] > 100 && Int(px[$0 + 2]) > Int(px[$0]) + 25 } }
+        func lit(_ px: [UInt8]) -> Int {
+            var n = 0
+            for i in stride(from: 0, to: px.count, by: 4) {
+                let blue = Int(px[i]), red = Int(px[i + 2])
+                if red > 100 && red > blue + 25 { n += 1 }
+            }
+            return n
+        }
         var px = try #require(r.snapshot(width: 600, height: 450, sampleCount: 1))
         let whole = lit(px)
         #expect(whole > 10_000)
