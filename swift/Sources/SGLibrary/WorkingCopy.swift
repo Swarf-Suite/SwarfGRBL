@@ -46,14 +46,17 @@ extension Library {
             "INSERT OR REPLACE INTO disk(path, entryId, sha, size, mtime) VALUES(?,?,?,?,?)", [path, entry, sha, st.size, st.mtime])
     }
 
-    /// Every visible folder and G-code-named file under the root.
+    /// Every visible folder and G-code-named file under the root, but for the videos. (A library folder that already
+    /// had that name stays one: leaving it out would look like its files had been deleted.)
     func walk() -> (dirs: [String], files: [FoundFile]) {
+        let skipVideos = !folders().contains(where: isVideos)
         var dirs: [String] = [], files: [FoundFile] = []
         func visit(_ folder: String) {
             let abs = root.appending(path: folder).path
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: abs) else { return }
             for name in names where !name.hasPrefix(".") {
                 let rel = joinPath(folder, name)
+                if skipVideos, folder.isEmpty, isVideos(rel) { continue }
                 guard let st = fileStat("\(abs)/\(name)") else { continue }
                 if st.isDir {
                     dirs.append(rel)

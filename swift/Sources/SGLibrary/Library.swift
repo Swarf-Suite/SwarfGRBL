@@ -376,7 +376,7 @@ public actor Library {
 
     /// Rename or move a folder (`to` is the full new path).
     public func renameFolder(_ path: String, to: String) throws {
-        let from = try checkFolder(path)
+        let from = try checkFolder(path, existing: true)
         let target = try checkFolder(to)
         if from == target { return }
         if target.hasPrefix("\(from)/") { throw LibraryError("A folder can't be moved inside itself") }
@@ -407,7 +407,7 @@ public actor Library {
 
     /// The folder and everything in it go to the Trash.
     public func deleteFolder(_ path: String) throws {
-        let folder = try checkFolder(path)
+        let folder = try checkFolder(path, existing: true)
         try mutate {
             if !folderExists(folder) { throw LibraryError("The folder \(folder) doesn't exist") }
             let now = nowMs()

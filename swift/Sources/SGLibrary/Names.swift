@@ -40,11 +40,20 @@ public func folderName(_ text: String) -> String {
     })
     while s.hasPrefix(".") { s.removeFirst() }
     s = String(s.trimmingCharacters(in: .whitespaces).prefix(100))
+    if isVideos(s) { s += " files" }
     return s.isEmpty ? "Untitled" : s
 }
 
+/// The hub's time-lapse videos, in the library folder so they're easy to find but not part of the library: never
+/// scanned, synced or deleted by it.
+public let videosFolder = "Videos"
+
+/// Whether a path in the library folder is the videos folder or inside it (the disk ignores case).
+func isVideos(_ path: String) -> Bool { path.split(separator: "/").first?.lowercased() == videosFolder.lowercased() }
+
 /// Validate a "/"-separated folder path inside the library.
-public func checkFolder(_ path: String, allowRoot: Bool = false) throws -> String {
+/// `existing`: one that's there already, so a folder called Videos from before that name was taken can be renamed or deleted.
+public func checkFolder(_ path: String, allowRoot: Bool = false, existing: Bool = false) throws -> String {
     var clean = path.trimmingCharacters(in: .whitespaces)
     while clean.hasPrefix("/") { clean.removeFirst() }
     while clean.hasSuffix("/") { clean.removeLast() }
@@ -58,6 +67,7 @@ public func checkFolder(_ path: String, allowRoot: Bool = false) throws -> Strin
             || p.contains(where: { $0 == "\\" || $0 == ":" || $0.unicodeScalars.allSatisfy { $0.value < 0x20 } })
         if bad { throw LibraryError("\"\(clean)\" isn't a usable folder name") }
     }
+    if !existing, isVideos(parts[0]) { throw LibraryError("\"\(videosFolder)\" is kept for the time-lapse videos. Choose another name") }
     return parts.joined(separator: "/")
 }
 

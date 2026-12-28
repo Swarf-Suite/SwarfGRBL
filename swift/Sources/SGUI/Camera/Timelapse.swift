@@ -130,7 +130,8 @@ final class Timelapse {
     private(set) var holding = false
     private(set) var frames = 0
 
-    @ObservationIgnored let folder: URL
+    /// Videos, in the library folder (set when the library opens).
+    @ObservationIgnored var folder: URL
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let say: (Toast.Level, String) -> Void
     @ObservationIgnored private var writer: TimelapseWriter?
@@ -143,7 +144,7 @@ final class Timelapse {
     /// A stop may be a Pause that hasn't raised Z yet: wait this long before ending the video.
     @ObservationIgnored var settleSeconds = 10.0
 
-    init(folder: URL = AppSetup.movies, defaults: UserDefaults = AppSetup.store, say: @escaping (Toast.Level, String) -> Void) {
+    init(folder: URL = .moviesDirectory, defaults: UserDefaults = AppSetup.store, say: @escaping (Toast.Level, String) -> Void) {
         self.folder = folder
         self.defaults = defaults
         self.say = say
@@ -238,7 +239,7 @@ final class Timelapse {
         ending = nil
         do {
             let n = try await w.finish()
-            say(n > 0 ? .info : .warn, n > 0 ? "Time-lapse saved: \(w.url.lastPathComponent)" : "No time-lapse: the camera gave no picture")
+            say(n > 0 ? .info : .warn, n > 0 ? "Time-lapse saved in \(w.url.deletingLastPathComponent().lastPathComponent): \(w.url.lastPathComponent)" : "No time-lapse: the camera gave no picture")
         } catch {
             say(.error, "The time-lapse couldn’t be saved: \(error.localizedDescription)")
         }

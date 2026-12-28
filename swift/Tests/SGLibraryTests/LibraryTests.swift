@@ -57,6 +57,50 @@ func until(_ ms: Int = 20000, _ cond: () async -> Bool) async -> Bool {
     return await cond()
 }
 
+@Suite struct VideosFolderTests {
+    @Test func theLibraryLeavesVideosAlone() async throws {
+        let box = Sandbox()
+        let lib = try await box.open()
+        box.finderWrite("Videos/2026-12-28 19.22 body.mov", Data("a movie".utf8))
+        box.finderWrite("Videos/notes.nc", gcode())
+        box.finderWrite("part.nc", gcode())
+        await lib.rescan()
+        #expect(await lib.items().map(\.name) == ["part.nc"])
+        #expect(await lib.folders().isEmpty)
+        // Not a name for a library folder, in any case, and not for a group's.
+        for name in ["Videos", "videos", "Videos/2026"] {
+            await #expect(throws: LibraryError.self) { try await lib.createFolder(name) }
+        }
+        let item = try await lib.add(gcode(5), AddOptions(name: "a.nc", source: "Upload", group: "Videos"))
+        #expect(item.folder == "Videos files")
+        // Another folder's own "Videos" is ordinary.
+        try await lib.createFolder("Jigs/Videos")
+        #expect(box.exists("Videos/2026-12-28 19.22 body.mov"))
+        await lib.close()
+    }
+
+    /// A library that already had a folder of that name keeps it, files and all.
+    @Test func anOlderLibraryFolderCalledVideosIsKept() async throws {
+        let box = Sandbox()
+        let lib = try await box.open()
+        try await lib.testMakeFolder("Videos")
+        box.finderWrite("Videos/part.nc", gcode())
+        await lib.rescan()
+        #expect(await lib.items().map(\.folder) == ["Videos"])
+        try await lib.renameFolder("Videos", to: "Old videos")
+        #expect(box.exists("Old videos/part.nc"))
+        #expect(await lib.items().count == 1)
+        await lib.close()
+    }
+}
+
+extension Library {
+    func testMakeFolder(_ path: String) throws {
+        try ensureFolder(path)
+        try materialize()
+    }
+}
+
 @Suite struct LibraryTests {
     @Test func filesGroupsInFoldersAndSingleFilesAtTheTop() async throws {
         let box = Sandbox()

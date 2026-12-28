@@ -15,7 +15,9 @@ final class FolderWatcher: @unchecked Sendable {
         // The stream owns its own reference to a box holding the continuation (FSEvents retains it
         // and releases it with the stream), not an unretained pointer to the watcher: a callback
         // already running on the queue when stop() is called must not touch a freed watcher.
-        let box = Box(continuation)
+        // A video being recorded grows all the time: not a change to the library.
+        let videos = URL(filePath: path).resolvingSymlinksInPath().appending(path: videosFolder).path + "/"
+        let box = Box(continuation, ignoring: videos)
         var ctx = FSEventStreamContext(
             version: 0, info: Unmanaged.passUnretained(box).toOpaque(),
             retain: { info in
@@ -33,7 +35,7 @@ final class FolderWatcher: @unchecked Sendable {
             let me = Unmanaged<Box>.fromOpaque(info).takeUnretainedValue()
             let list = (unsafeBitCast(paths, to: NSArray.self) as? [String]) ?? []
             // Hidden paths are the library's temporary files and Finder's .DS_Store: not changes.
-            let real = list.prefix(count).contains { p in !p.split(separator: "/").contains { $0.hasPrefix(".") } }
+            let real = list.prefix(count).contains { p in !p.contains(me.ignoring) && !p.split(separator: "/").contains { $0.hasPrefix(".") } }
             if real || list.isEmpty { me.continuation.yield() }
         }
         let flags = FSEventStreamCreateFlags(
@@ -46,7 +48,8 @@ final class FolderWatcher: @unchecked Sendable {
 
     private final class Box: @unchecked Sendable {
         let continuation: AsyncStream<Void>.Continuation
-        init(_ c: AsyncStream<Void>.Continuation) { continuation = c }
+        let ignoring: String
+        init(_ c: AsyncStream<Void>.Continuation, ignoring: String) { (continuation, self.ignoring) = (c, ignoring) }
     }
 
     func start() {

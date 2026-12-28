@@ -1,9 +1,10 @@
-// The webcam on this Mac, as JPEG frames for CameraRelay: 720p at up to 12 a second, which is plenty for watching a
-// cut and light on Wi-Fi. Capture and encoding run at low priority, so they give way to streaming a job.
+// The webcam on this Mac, as JPEG frames for CameraRelay: 720p at about 10 a second, which is plenty for watching a
+// cut and light on Wi-Fi. The camera itself is set to that rate where it can be: macOS runs its video-call effects
+// (person and gesture detection) on every frame a camera delivers, used or not, and an app can't turn them off. Capture and encoding run at low priority, so they give way to streaming a job.
 
 @preconcurrency import AVFoundation
 import AppKit
-import CoreImage
+import VideoToolbox
 import SGNet
 
 struct CameraError: LocalizedError {
@@ -35,11 +36,9 @@ final class Webcam: NSObject, CameraSource, AVCaptureVideoDataOutputSampleBuffer
     private var session: AVCaptureSession?
     private var onFrame: (@Sendable (Data) -> Void)?
     private var lastFrame = CMTime.invalid
-    private let context = CIContext(options: [.cacheIntermediates: false])
-    private let color = CGColorSpace(name: CGColorSpace.sRGB)!
+    private var encoder: JPEGEncoder?
 
-    static let framesPerSecond = 12.0
-    static let quality = 0.6
+    static let framesPerSecond = 10.0
 
     init(name: String?) { wanted = name }
 
@@ -87,6 +86,7 @@ final class Webcam: NSObject, CameraSource, AVCaptureVideoDataOutputSampleBuffer
             queue.async {
                 self.session?.stopRunning()
                 self.session = nil
+                self.encoder = nil
                 self.onFrame = nil
                 c.resume()
             }
@@ -105,6 +105,7 @@ final class Webcam: NSObject, CameraSource, AVCaptureVideoDataOutputSampleBuffer
         output.setSampleBufferDelegate(self, queue: queue)
         s.addOutput(output)
         s.commitConfiguration()
+        slowDown(device)
         self.onFrame = onFrame
         lastFrame = .invalid
         session = s
@@ -115,17 +116,65 @@ final class Webcam: NSObject, CameraSource, AVCaptureVideoDataOutputSampleBuffer
         }
     }
 
+    /// Run the camera at the slowest rate that's fast enough. One that can't be set just runs at its own.
+    private func slowDown(_ device: AVCaptureDevice) {
+        guard let rate = Webcam.rate(device.activeFormat.videoSupportedFrameRateRanges.map { ($0.minFrameRate, $0.maxFrameRate) }) else { return }
+        // A fixed rate has to be given exactly as the camera states it.
+        let exact = device.activeFormat.videoSupportedFrameRateRanges.first { $0.maxFrameRate == rate }?.minFrameDuration
+        guard (try? device.lockForConfiguration()) != nil else { return }
+        let d = exact ?? CMTime(value: 1, timescale: CMTimeScale(rate))
+        device.activeVideoMinFrameDuration = d
+        device.activeVideoMaxFrameDuration = d
+        device.unlockForConfiguration()
+    }
+
+    /// The lowest rate of at least `framesPerSecond` in a camera's ranges.
+    static func rate(_ ranges: [(min: Double, max: Double)]) -> Double? {
+        ranges.filter { $0.max >= framesPerSecond }.map { max($0.min, framesPerSecond) }.min()
+    }
+
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         let t = sample.presentationTimeStamp
-        // A little under the interval, so a 24 or 30 fps camera isn't cut to the next step down.
-        if lastFrame.isValid, (t - lastFrame).seconds < 0.9 / Webcam.framesPerSecond { return }
+        // For a camera that won't slow down: 30 a second becomes 15, and 10 or 15 pass untouched.
+        if lastFrame.isValid, (t - lastFrame).seconds < 0.6 / Webcam.framesPerSecond { return }
         guard let onFrame, let pixels = sample.imageBuffer else { return }
         lastFrame = t
-        var image = CIImage(cvPixelBuffer: pixels)
-        // Cameras without 720p give what they have: no wider than 1280.
-        if image.extent.width > 1280 { let k = 1280 / image.extent.width; image = image.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
-        let quality = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): Webcam.quality]
-        if let jpeg = context.jpegRepresentation(of: image, colorSpace: color, options: quality) { onFrame(jpeg) }
+        let w = CVPixelBufferGetWidth(pixels), h = CVPixelBufferGetHeight(pixels)
+        if encoder?.width != w || encoder?.height != h { encoder = JPEGEncoder(width: w, height: h) }
+        if let jpeg = encoder?.encode(pixels) { onFrame(jpeg) }
+    }
+}
+
+/// JPEGs straight from the camera's own pixels with VideoToolbox: about a fifth of the CPU of going through Core Image.
+/// For one queue at a time.
+final class JPEGEncoder {
+    let width: Int, height: Int
+    private let session: VTCompressionSession
+    private var count: Int64 = 0
+
+    init?(width: Int, height: Int, quality: Double = 0.45) {
+        var s: VTCompressionSession?
+        VTCompressionSessionCreate(
+            allocator: nil, width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_JPEG, encoderSpecification: nil, imageBufferAttributes: nil,
+            compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &s)
+        guard let s else { return nil }
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_Quality, value: quality as CFNumber)
+        (session, self.width, self.height) = (s, width, height)
+    }
+
+    deinit { VTCompressionSessionInvalidate(session) }
+
+    func encode(_ pixels: CVPixelBuffer) -> Data? {
+        count += 1
+        nonisolated(unsafe) var jpeg: Data?
+        VTCompressionSessionEncodeFrame(
+            session, imageBuffer: pixels, presentationTimeStamp: CMTime(value: count, timescale: 30), duration: .invalid, frameProperties: nil, infoFlagsOut: nil
+        ) { status, _, sample in
+            if status == noErr, let b = sample?.dataBuffer { jpeg = try? b.dataBytes() }
+        }
+        // Waits for the handler above.
+        VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
+        return jpeg
     }
 }
 

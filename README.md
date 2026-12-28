@@ -340,8 +340,9 @@ too, and each Mac remembers its own choice.
   machine shows none (so a design Mac's own webcam is never used). Choose another, or *None*, in **Settings ▸ Camera**.
 - **Permission:** the Mac with the camera asks once whether SwarfGRBL may use it. Click **Allow** there, on that Mac's
   own screen. A build that isn't signed with a Developer ID may be asked again after an update.
-- **It's only on while someone is watching.** With the view closed on both Macs, the camera is off.
-- **It's sent apart from the job:** on a connection of its own, 720p at up to 12 frames a second. On slow Wi-Fi frames
+- **It's only on while someone is watching.** With the view closed on both Macs, the camera is off. If you can see the
+  machine from the Mac beside it, leave the view closed there: that Mac then does about the least work it can.
+- **It's sent apart from the job:** on a connection of its own, 720p at about 10 frames a second. On slow Wi-Fi frames
   are dropped rather than sent late, and Stop and jogging never wait behind the picture.
 - **A picture that stops is dimmed** and says "Not live". Don't rely on the webcam to decide that it's safe: it's a
   view, with a delay, and not a safety device.
@@ -359,7 +360,10 @@ Every Job** to film each job from start to finish.
 - A job's video leaves out pauses and bit changes, and a file group makes one video. Check runs aren't filmed.
 - **Take a Frame** sets how often. *Automatically* spaces the frames so a job comes out at about 30 seconds of video
   (between one every half second and one every 30 seconds); by hand it's one every 2 seconds.
-- Videos are saved on the hub in `Movies/SwarfGRBL` as 720p H.264 `.mov` files named by date and job.
+- Videos are saved on the hub in **Videos**, in the library folder (`Documents/SwarfGRBL/Videos`), as 720p H.264 `.mov`
+  files named by date and job. The folder button above the library, or **Time-lapse ▸ Show Time-lapses in Finder**,
+  takes you there. The folder isn't part of the library: videos aren't copied to the other Mac, and G-code put in it is
+  ignored.
 - The hub app has to stay open, and it keeps that Mac awake while it records. Closing the camera picture doesn't stop
   a recording. If the link drops, the video has a gap and carries on when the picture is back.
 - A recording that fails never affects the job.

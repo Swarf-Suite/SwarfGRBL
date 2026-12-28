@@ -209,6 +209,7 @@ public final class AppModel {
     /// Run an instance (tests pass their own).
     public func attach(_ instance: Instance) async throws {
         self.instance = instance
+        timelapse.folder = instance.library.root.appending(path: videosFolder)
         await instance.setUpdater { [weak self] in
             guard let self else { return }
             try await self.beginUpdate()
@@ -443,7 +444,7 @@ public final class AppModel {
 
     public func revealLibrary() {
         guard let root = instance?.library.root else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([root])
+        NSWorkspace.shared.open(root)
     }
 
     // MARK: Time-lapse

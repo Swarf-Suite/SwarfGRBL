@@ -180,8 +180,6 @@ public struct AppSetup: Codable, Equatable, Sendable {
     public var libraryRoot: URL { AppSetup.home.appending(path: AppSetup.legacyPaths ? (trial ? "Documents/GCode Controller 2.0 Trial" : "Documents/GCode Controller") : trial ? "Documents/SwarfGRBL Trial" : "Documents/SwarfGRBL") }
     /// Hub: files dropped here are imported.
     public var inbox: URL { AppSetup.home.appending(path: AppSetup.legacyPaths ? (trial ? "GCode Inbox 2.0 Trial" : "GCode Inbox") : trial ? "SwarfGRBL Inbox Trial" : "SwarfGRBL Inbox") }
-    /// The hub's time-lapse videos.
-    static var movies: URL { home.appending(path: "Movies/SwarfGRBL") }
     public var port: Int { AppSetup.devHome != nil ? defaultHubPort + 10 : trial ? defaultHubPort + 1 : defaultHubPort }
     public var serviceType: String { AppSetup.devHome != nil ? "_swarfgrbl-dev._tcp" : trial ? "_swarfgrbl-try._tcp" : hubServiceType }
 
