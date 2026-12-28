@@ -11,7 +11,7 @@ spinning cutter, so treat streaming, travel checks, hold/stop and resume logic a
 All Swift code is one package in `swift/`.
 
 ```sh
-scripts/ci.sh                    # what GitHub CI runs (swift test), in a clean worktree of HEAD — use this instead of waiting on CI
+scripts/ci.sh                    # every test, in a clean worktree of HEAD: run it before pushing (GitHub only runs SGCoreTests and SGLibraryTests)
 CI_DIRTY=1 scripts/ci.sh         # same, against the working tree (faster; misses uncommitted files)
 cd swift && swift test           # all tests
 swift test --filter SGCoreTests                      # one test target

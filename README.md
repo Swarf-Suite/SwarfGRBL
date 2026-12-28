@@ -468,7 +468,7 @@ The code is a Swift package in `swift/`:
 | `swarfgrbl-cli` | Command-line tool |
 
 ```sh
-scripts/ci.sh                         # the tests, in a clean checkout (as GitHub CI runs them)
+scripts/ci.sh                         # every test, in a clean checkout (GitHub CI runs a smaller set)
 cd swift
 swift test
 swift run SwarfGRBL             # run the app without installing it

@@ -11,7 +11,8 @@ A tag publishes to everyone who downloads or updates, so check the commit you'll
 and on the machine first. GitHub's tests are a second check, not the gate.
 
 1. **Tests on the design Mac:** `scripts/ci.sh` on the commit you'll tag (it tests `HEAD` in a clean
-   worktree, so commit first). It must pass.
+   worktree, so commit first). It must pass. GitHub compiles everything but only runs the tests that don't depend on
+   real-time speed (`SGCoreTests`, `SGLibraryTests`), so this is the only full run.
 2. **Install it on both Macs:** `scripts/build-app.sh` on the design Mac. Update the garage Mac
    from its update banner, or run `build-app.sh` there too.
 3. **On the machine.** Do an air run with the bit raised well clear of the stock, and keep a hand near the stop.
@@ -48,11 +49,11 @@ Then tag it (below). The release workflow runs the tests once more before buildi
 ## Making a release
 
 ```sh
-git tag v2.1
-git push origin v2.1
+scripts/tag-release.sh 2.1
 ```
 
-`.github/workflows/release.yml` then runs the tests and `scripts/release.sh 2.1`, and makes the GitHub
+This runs every test on this Mac again and tags the commit only if they pass. `.github/workflows/release.yml` then runs
+its smaller set of tests and `scripts/release.sh 2.1`, and makes the GitHub
 Release from the tag with generated notes. The version comes from the tag. The build number is the
 commit time, so Sparkle always treats a later release as newer.
 

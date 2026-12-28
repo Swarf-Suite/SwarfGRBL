@@ -1,4 +1,5 @@
-# Runs the tests on every push to main and every pull request. A run that never got a macOS runner
+# Compiles everything and runs the tests that suit a small runner (scripts/test.sh; the full set is scripts/ci.sh, on
+# the design Mac) on every push to main and every pull request. A run that never got a macOS runner
 # (GitHub's free macOS capacity runs short) is re-run by retry.yml; a failing test is not.
 name: CI
 on:
@@ -19,7 +20,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: scripts/test.sh
+      - run: scripts/test.sh SGCoreTests SGLibraryTests
       # If the test process crashes, keep macOS's crash report (it has the stack) with the run.
       # The tests run inside swiftpm-testing-helper, so that's the name on the report. macOS writes
       # it a little after the crash: wait up to a minute, and print the crashed thread into the log.
