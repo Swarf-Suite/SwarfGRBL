@@ -193,3 +193,16 @@ Use scrap and a simple pocket or profile file.
 - ⬜ No false "rapid move goes through uncut stock" warnings on files you know are good. If one appears, note the file and line.
 - ⬜ (Affected) **Toolpath** view: lines, gold progress, Show down to and Follow cutter work as before. The choice of
   Toolpath or Stock is remembered. Garage mode has it too.
+
+## 16. Webcam (3D view ▸ Camera)
+
+- ⬜ With the webcam plugged into the garage Mac, **Camera** appears on both Macs. The first time, the garage Mac asks for
+  permission; after Allow the picture comes up on both without reopening anything.
+- ⬜ The camera's light is on only while a window shows the picture, on either Mac.
+- ⬜ Corner, fill and close work, in the normal window and in garage mode; the 3D view still orbits beside the picture.
+- ⬜ Wave a hand in front of it: the delay on the design Mac is well under a second.
+- ⬜ Unplug the webcam: both Macs say so within a few seconds. Plug it in again: the picture comes back by itself.
+- ⬜ Turn the garage Mac's Wi-Fi off: the design Mac dims the picture and says "Not live". On again: it comes back.
+- ⬜ Run a job with the picture open on both Macs: the job runs smoothly, with no pauses in the cut.
+- ⬜ With the picture open on the design Mac, Stop, Hold and hold-to-jog there respond as fast as without it.
+- ⬜ (Affected) A new design Mac still links to a garage Mac on the version before the camera, and can update it.

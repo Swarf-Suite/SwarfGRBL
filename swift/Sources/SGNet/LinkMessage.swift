@@ -8,6 +8,9 @@
 //   cmd        "do this on your machine", answered by result (the other Mac owns the machine)
 //   toast      a notification to show
 //   sync       library sync (LibrarySync's conversation)
+//   camera…    the webcam: which Mac has one, and setting up its own WebSocket (CameraRelay)
+//
+// A Mac skips messages it doesn't know, so adding one needs no new version if the other side can do without it.
 //
 // This is 2.0's protocol, not wire-compatible with 1.0's: both Macs move to 2.0 together.
 
@@ -75,6 +78,12 @@ public enum LinkMessage: Codable, Sendable {
     case result(id: String, result: CommandResult)
     case toast(Toast)
     case sync(SyncMessage)
+    /// The sender's camera, or nil when it has none.
+    case camera(CameraInfo?)
+    /// Agent: I'm watching the hub's camera.
+    case cameraWatch
+    /// Hub: dial /camera with this token; `from` sends the picture.
+    case cameraOpen(token: String, from: Role)
 }
 
 // MARK: - The state a window renders (also GET /api/state, shaped like 1.0's AppState)
@@ -116,11 +125,14 @@ public struct AppState: Codable, Sendable, Equatable {
     public var console: [ConsoleLine]
     /// Recent runs, newest first (from either Mac). Nil from a build without history.
     public var history: [JobRecord]?
+    /// The webcam on the machine, on whichever Mac has it.
+    public var camera: CameraStatus?
 
     public init(
         link: LinkState, machine: MachineState, job: JobState, library: [LibraryItem], folders: [String], libraryRoot: String?, macros: [Macro],
-        config: MachineConfig, console: [ConsoleLine], history: [JobRecord]? = nil
+        config: MachineConfig, console: [ConsoleLine], history: [JobRecord]? = nil, camera: CameraStatus? = nil
     ) {
+        self.camera = camera
         self.history = history
         self.link = link
         self.machine = machine

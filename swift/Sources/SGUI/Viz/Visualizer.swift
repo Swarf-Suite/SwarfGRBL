@@ -93,6 +93,8 @@ struct Visualizer: View {
     @State private var floorZ: Double?
     /// During a job, hide what's below the cutter's depth (the passes it hasn't reached).
     @AppStorage("swarfgrbl.vizFollowDepth") private var followDepth = false
+    /// The webcam over the 3D view (each Mac remembers its own).
+    @AppStorage("swarfgrbl.camera", store: AppSetup.store) private var camera = CameraSize.off
 
     var body: some View {
         let job = s.job
@@ -122,6 +124,13 @@ struct Visualizer: View {
                     .background(Capsule().fill(Color.slate2))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .allowsHitTesting(false)
+            }
+            if camera != .off {
+                let full = camera == .full
+                CameraView(camera: s.camera, size: $camera)
+                    .frame(maxWidth: full ? .infinity : 352, maxHeight: full ? .infinity : 198)
+                    .padding(.trailing, full ? 0 : 10).padding(.bottom, full ? 0 : 46)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -215,6 +224,10 @@ struct Visualizer: View {
                         Button("Toolpath") { showStock = false }.gccButton(showStock ? .ghost : .normal, .small, active: !showStock)
                         Button("Stock") { showStock = true }.gccButton(showStock ? .normal : .ghost, .small, active: showStock)
                             .help("Simulate the cutting: what's left of the stock")
+                        if s.camera != nil || camera != .off {
+                            Button("Camera") { camera = camera == .off ? .corner : .off }.gccButton(camera == .off ? .ghost : .normal, .small, active: camera != .off)
+                                .help("The webcam on the machine")
+                        }
                     }
                     if showStock {
                         if item != nil { StockControl(stock: stock, sha: viz.program?.sha, live: showingJob) }

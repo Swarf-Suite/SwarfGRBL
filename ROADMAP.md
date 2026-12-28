@@ -14,8 +14,8 @@ Status key: ✅ done · 🚧 in progress · ⬜ planned · 💡 idea
 - ⬜ Agent on its own while the hub is down, on two Macs.
 
 ### Next
-- ⬜ **Webcam view** of the machine: live on the Mac it's plugged into, and sent to the other Mac apart from the job.
-  Waiting for the camera (a 1080p USB webcam, ordered Dec 2026).
+- 🚧 **Webcam view** of the machine: live on the Mac it's plugged into, and sent to the other Mac apart from the job.
+  Built Dec 2026; still to check with the garage camera on two Macs (docs/TEST-PLAN.md, section 16).
 - ⬜ **A UI test that drives both apps** (today the two-Mac flows are covered by in-process link tests and the rehearsal).
 - ⬜ **SwarfEngrave** sends to the hub the same way SwarfPath does (`POST /api/jobs`, `X-Source: SwarfEngrave`); see its
   [roadmap](https://github.com/Swarf-Suite/SwarfEngrave/blob/main/ROADMAP.md).

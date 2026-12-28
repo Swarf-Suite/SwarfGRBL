@@ -60,6 +60,11 @@ Module layering (each depends only on those above it; see `swift/Package.swift`)
   panels and `Dialogs/`, the Metal toolpath view in `Viz/`, and `Updater` (self-update from the git checkout).
 - Executables: `SwarfGRBL` (the app, just calls `SwarfGRBLApp.main()`) and `swarfgrbl-cli` (headless CLI sender).
 
+- **Webcam**: `CameraRelay` (SGNet, an actor of its own) sends JPEGs over a second WebSocket, `/camera`, that the agent
+  dials with a one-time token given over the paired link. Never put frames on `/link`, and never make the link's message
+  handler wait for the camera: a Stop may be queued behind it. Capture is `Webcam` (SGUI/Camera), on only while watched.
+  `SG_CAMERA=test` (with `SG_HOME`) gives a clock instead; the real camera needs the app bundle, not `swift run`.
+
 Key behaviours that span modules:
 
 - **Machine ownership**: whichever Mac has the controller on USB owns it and is authoritative for machine/job/console

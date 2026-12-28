@@ -50,12 +50,19 @@ public struct InstanceOptions: Sendable {
     public var code: CodeVersion?
     /// The pairing code both Macs share (LinkAuth); with none, this Mac won't link.
     public var linkCode: String
+    /// The webcam on this Mac, if it's to show one.
+    public var camera: (any CameraSource)?
+    /// Seconds between looks for the camera.
+    public var cameraTick: Double
 
     public init(
         name: String, role: Role, host: String = "0.0.0.0", port: Int = defaultHubPort, advertise: Bool = true, serviceType: String = hubServiceType, hubURL: URL? = nil,
         machine: MachineOption = .serial(path: nil), inbox: URL? = nil, pollMs: Int = 150, redialSeconds: Double = 2,
-        reconnectSeconds: Double = 3, relayTimeout: Double = 30, code: CodeVersion? = nil, linkCode: String = ""
+        reconnectSeconds: Double = 3, relayTimeout: Double = 30, code: CodeVersion? = nil, linkCode: String = "",
+        camera: (any CameraSource)? = nil, cameraTick: Double = 3
     ) {
+        self.camera = camera
+        self.cameraTick = cameraTick
         self.code = code
         self.linkCode = linkCode
         self.name = name
@@ -84,6 +91,7 @@ public actor Instance {
     public let options: InstanceOptions
     public nonisolated let library: Library
     public nonisolated let session: MachineSession
+    public nonisolated let camera: CameraRelay
     /// Hub: the port it's listening on, once started.
     public private(set) var port: Int?
 
@@ -99,6 +107,7 @@ public actor Instance {
     private var sync: LibrarySync?
     private var pending: [String: CheckedContinuation<CommandResult, Never>] = [:]
     private var tasks: [Task<Void, Never>] = []
+    private var cameraTask: Task<Void, Never>?
     private var inbox: Inbox?
     private var advert: BonjourAdvert?
     private var browser: BonjourBrowser?
@@ -118,6 +127,7 @@ public actor Instance {
     public init(_ options: InstanceOptions, library: Library) {
         self.options = options
         self.library = library
+        camera = CameraRelay(role: options.role, name: options.name, source: options.camera, tick: options.cameraTick)
         var simulated = false
         if case .simulator = options.machine { simulated = true }
         session = MachineSession(pollMs: options.pollMs, simulated: simulated)
@@ -142,6 +152,7 @@ public actor Instance {
                 await self?.reconnectIfDropped()
             }
         })
+        await camera.start { [weak self] in Task { await self?.emit(.changed) } }
         switch options.role {
         case .hub:
             try await startServer()
@@ -180,6 +191,7 @@ public actor Instance {
         inbox = nil
         link?.close()
         if let link { detached(link) }
+        await camera.stop()
         autoConnect = false
         await session.disconnect()
         releasePins()
@@ -256,7 +268,7 @@ public actor Instance {
         return AppState(
             link: link, machine: view.machine, job: view.job, library: await library.items(), folders: await library.folders(),
             libraryRoot: library.root.path, macros: await library.macros(), config: await library.config(), console: view.console,
-            history: await library.history())
+            history: await library.history(), camera: await camera.status())
     }
 
     // MARK: Uploads
@@ -616,6 +628,7 @@ public actor Instance {
         let s = sync
         sync = nil
         Task { await s?.stop() }
+        cameraLink(nil)
         for (_, c) in pending { c.resume(returning: .failure("Lost the link to \(name)")) }
         pending = [:]
         emit(.changed)
@@ -669,7 +682,21 @@ public actor Instance {
         let s = LibrarySync(library: library, peerName: hello.name) { [weak conn] m in conn?.send(.sync(m)) }
         sync = s
         await s.start()
+        cameraLink((hello.name, conn))
         emit(.changed)
+    }
+
+    /// Tell the camera about the link, in order (links can drop and come back quickly).
+    private func cameraLink(_ up: (peer: String, conn: LinkConnection)?) {
+        var dial: URL?
+        if options.role == .agent, let url = hubURL(), var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            c.path = "/camera"
+            dial = c.url
+        }
+        cameraTask = Task { [camera, before = cameraTask] in
+            await before?.value
+            if let up { await camera.linked(peer: up.peer, dial: dial) { [weak conn = up.conn] in conn?.send($0) } } else { await camera.unlinked() }
+        }
     }
 
     /// A pairing refusal, shown at most once a minute.
@@ -714,6 +741,16 @@ public actor Instance {
             return
         case .sync(let s):
             sync?.receive(s)
+            return
+        case .camera(let info):
+            await cameraTask?.value
+            await camera.peerHas(info)
+            return
+        case .cameraWatch:
+            await camera.peerWatches()
+            return
+        case .cameraOpen(let token, let from):
+            await camera.dial(token: token, from: from)
             return
         }
         emit(.changed)

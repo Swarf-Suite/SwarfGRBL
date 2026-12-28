@@ -1,5 +1,5 @@
 // The hub's HTTP API, the same as 1.0's so SwarfPath, Fretboard and scripts keep working, plus the
-// /link WebSocket the agent dials.
+// /link WebSocket the agent dials, and /camera for the webcam picture (CameraRelay).
 //
 //   GET    /api/health               {ok, role, name, version, agent}
 //   GET    /api/state                everything a window shows
@@ -127,6 +127,12 @@ func makeHubApplication(instance: Instance, host: String, port: Int, onRunning: 
         await instance.attached(conn)
         await conn.run(inbound: inbound, outbound: outbound) { m in await instance.received(m, on: conn) }
         await instance.detached(conn)
+    }
+
+    router.ws("/camera") { request, _ in
+        await instance.camera.admits(request.uri.queryParameters["token"].map(String.init)) ? .upgrade() : .dontUpgrade
+    } onUpgrade: { inbound, outbound, context in
+        await instance.camera.accepted(context.request.uri.queryParameters["token"].map(String.init), inbound: inbound, outbound: outbound)
     }
 
     return Application(

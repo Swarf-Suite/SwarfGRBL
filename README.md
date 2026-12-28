@@ -321,6 +321,26 @@ lines. Press play or drag the slider to watch it being cut; during a job it foll
 It's a picture worked out from the program, not a measurement: it can't know about clamps, a wrong work zero, a
 different bit or stock that isn't the stated size, and it never stops a job from starting.
 
+## Webcam
+
+Plug a USB webcam into the Mac by the machine and click **Camera** at the top right of the 3D view, on either Mac. The
+picture sits in the corner of the view; the arrows button makes it fill the view, and × closes it. Garage mode has it
+too, and each Mac remembers its own choice.
+
+- **Which camera:** left on *Automatic*, the Mac with the machine shows its first USB camera, and a Mac without the
+  machine shows none (so a design Mac's own webcam is never used). Choose another, or *None*, in **Settings ▸ Camera**.
+- **Permission:** the Mac with the camera asks once whether SwarfGRBL may use it. Click **Allow** there, on that Mac's
+  own screen. A build that isn't signed with a Developer ID may be asked again after an update.
+- **It's only on while someone is watching.** With the view closed on both Macs, the camera is off.
+- **It's sent apart from the job:** on a connection of its own, 720p at up to 12 frames a second. On slow Wi-Fi frames
+  are dropped rather than sent late, and Stop and jogging never wait behind the picture.
+- **A picture that stops is dimmed** and says "Not live". Don't rely on the webcam to decide that it's safe: it's a
+  view, with a delay, and not a safety device.
+- Only the paired Mac can open the picture, but like the rest of the link it isn't encrypted on your network. Nothing
+  is recorded.
+
+Both Macs need a version that has the camera.
+
 ## Garage mode
 
 **View ▸ Garage Mode** (⌃⌘G) is for standing at the machine: the window goes full screen and shows the position in
@@ -416,7 +436,7 @@ The code is a Swift package in `swift/`:
 | `SGCore` | G-code and GRBL parsing, machine and job state, resume, progress, travel checks, surfacing, settings check |
 | `SGMachine` | Serial port, GRBL simulator, the streaming session |
 | `SGLibrary` | The library on disk: content store, SQLite, the Finder folder, history, Trash, sync changes |
-| `SGNet` | The hub's HTTP API, Bonjour, the link between the Macs, sync, the inbox |
+| `SGNet` | The hub's HTTP API, Bonjour, the link between the Macs, sync, the inbox, the webcam stream |
 | `SGUI` | The SwiftUI app and its Metal 3D view |
 | `swarfgrbl-cli` | Command-line tool |
 

@@ -110,6 +110,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSLocalNetworkUsageDescription</key><string>$SHOWN links the design Mac and the machine Mac, and receives files from SwarfPath and Fretboard.</string>
+  <key>NSCameraUsageDescription</key><string>$SHOWN shows the webcam pointed at your machine, on this Mac and the one it's linked to.</string>
   <key>NSBonjourServices</key><array><string>_swarfgrbl._tcp</string><string>_swarfgrbl-try._tcp</string></array>
   <key>SGCommit</key><string>$COMMIT</string>
   <key>SGCommitTime</key><string>$COMMIT_TIME</string>
@@ -127,11 +128,12 @@ else
   echo "No Developer ID certificate: signing ad hoc"
   SIGN=(codesign --force --sign -)
 fi
-sign() { local out; out=$("${SIGN[@]}" "$1" 2>&1) || { echo "$out" >&2; return 1; } }
+sign() { local out; out=$("${SIGN[@]}" "${@:2}" "$1" 2>&1) || { echo "$out" >&2; return 1; } }
 sign "$FW/Versions/B/Autoupdate"
 sign "$FW/Versions/B/Updater.app"
 sign "$FW"
-sign "$APP"
+# The hardened runtime refuses the camera without this.
+sign "$APP" --entitlements scripts/SwarfGRBL.entitlements
 codesign --verify --strict --deep "$APP"
 
 # Swap the new copy in. A running copy keeps running (its files stay open) until it relaunches.

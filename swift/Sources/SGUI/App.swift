@@ -266,6 +266,7 @@ struct SetupView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State var setup: AppSetup
+    @State private var cameras: [String] = []
     let isFirstRun: Bool
 
     init(initial: AppSetup, isFirstRun: Bool) {
@@ -296,6 +297,17 @@ struct SetupView: View {
                         ForEach(MachineKind.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                     .labelsHidden().frame(width: 300)
+                }
+                GridRow {
+                    Text("Camera").foregroundStyle(Color.steel)
+                    Picker("", selection: $setup.camera) {
+                        Text(setup.machine == .none ? "Automatic (none: the other Mac has the machine)" : "Automatic (a USB camera)").tag(String?.none)
+                        Text("None").tag(String?.some(CameraChoice.off))
+                        // The chosen one stays in the list while it's unplugged.
+                        ForEach(Array(Set(cameras + [setup.camera].compactMap { $0 }.filter { !$0.isEmpty })).sorted(), id: \.self) { Text($0).tag(String?.some($0)) }
+                    }
+                    .labelsHidden().frame(width: 300)
+                    .help("The webcam pointing at the machine, shown on both Macs")
                 }
                 if setup.role == .agent {
                     GridRow {
@@ -344,7 +356,10 @@ struct SetupView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(isFirstRun ? Color.obsidian : Color.slate)
         .foregroundStyle(Color.offwhite)
-        .onAppear { setup = setup.withLinkCode() }
+        .onAppear {
+            setup = setup.withLinkCode()
+            cameras = CameraChoice.names()
+        }
         .onChange(of: setup.role) { setup = setup.withLinkCode() }
     }
 

@@ -34,8 +34,11 @@ public struct AppSetup: Codable, Equatable, Sendable {
     public var trial: Bool
     /// The pairing code the two Macs share: made by the hub, typed into the agent once.
     public var linkCode: String
+    /// The webcam to show on both Macs, by name; nil is automatic (a USB camera on the Mac with the machine), "" none.
+    public var camera: String?
 
-    public init(role: Role, name: String, machine: MachineKind, hubAddress: String = "", trial: Bool = true, linkCode: String = "") {
+    public init(role: Role, name: String, machine: MachineKind, hubAddress: String = "", trial: Bool = true, linkCode: String = "", camera: String? = nil) {
+        self.camera = camera
         self.role = role
         self.name = name
         self.machine = machine
@@ -53,6 +56,7 @@ public struct AppSetup: Codable, Equatable, Sendable {
         hubAddress = try c.decodeIfPresent(String.self, forKey: .hubAddress) ?? ""
         trial = try c.decodeIfPresent(Bool.self, forKey: .trial) ?? true
         linkCode = try c.decodeIfPresent(String.self, forKey: .linkCode) ?? ""
+        camera = try c.decodeIfPresent(String.self, forKey: .camera)
     }
 
     /// The hub makes its pairing code the first time it needs one.
@@ -206,7 +210,7 @@ public struct AppSetup: Codable, Equatable, Sendable {
     public var instanceOptions: InstanceOptions {
         InstanceOptions(
             name: name, role: role, port: port, serviceType: serviceType, hubURL: role == .agent ? hubURL : nil, machine: machineOption,
-            inbox: role == .hub ? inbox : nil, linkCode: linkCode)
+            inbox: role == .hub ? inbox : nil, linkCode: linkCode, camera: CameraChoice.source(camera, machine: machine))
     }
 
     public var libraryOptions: LibraryOptions {
